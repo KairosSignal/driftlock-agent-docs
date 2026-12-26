@@ -187,7 +187,13 @@ file limits apply per process. Use a common trusted `locks` directory across
 runs sharing named resources. A busy external resource blocks its check.
 
 Hypothesis runs through pytest with the selected `profile` and reports
-statistics. Project tests can read `DRIFTLOCK_INTENSITY`. Mutmut uses the
+statistics. Each counted property needs a named statistics section,
+passing examples, zero failures and a stop reason. In mixed runs the
+Hypothesis result counts only these properties. Missing or unrecognized
+statistics make the result incomplete. Reuse verifies the original log
+and requires the recorded count to match.
+
+Project tests can read `DRIFTLOCK_INTENSITY`. Mutmut uses the
 project's configuration and optional mutant filters in args. For this
 repository use `["driftlock_next.orders.x_accepts__mutmut_*"]` and set
 `config` to the following setup.cfg content in the disposable clone.

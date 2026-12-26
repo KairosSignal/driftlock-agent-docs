@@ -1,4 +1,5 @@
 """Deterministic adapter checks using isolated local repositories and tools."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,18 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+STATS = """================ Hypothesis Statistics ================
+tests/properties.py::TestHistory::runTest:
+
+  - during generate phase (0.11 seconds):
+    - Typical runtimes: ~ 0-1 ms
+    - 70 passing, 0 failing, and 4 invalid test cases
+
+  - Stopped because settings.max_examples=70
+
+"""
+
+
 class CheckTests(unittest.TestCase):
     def test_incomplete_evidence(self):
         from driftlock_next import checks
@@ -18,6 +31,20 @@ class CheckTests(unittest.TestCase):
                           ("hypothesis","1 passed, 1 skipped")]:
             with self.subTest(name=name):
                 self.assertNotEqual(checks.result(name,body,0)[0],"passed")
+
+    def test_property_statistics_required(self):
+        from driftlock_next import checks
+        summary="1 passed in 0.1s"
+        for body in [summary, "================ Hypothesis Statistics ================\n"+summary,
+                     STATS.replace("70 passing","0 passing")+summary,
+                     STATS.replace("0 failing","2 failing")+summary,
+                     STATS.split("Stopped because")[0]+summary,
+                     STATS+STATS+summary,STATS+"1 passed, 1 skipped in 0.2s"]:
+            with self.subTest(body=body):
+                self.assertEqual(checks.result("hypothesis",body,0),("incomplete",0))
+        self.assertEqual(checks.result("hypothesis",STATS+summary,0),("passed",1))
+        self.assertEqual(checks.result("hypothesis",STATS+"5 passed in 0.3s",0),("passed",1))
+        self.assertEqual(checks.result("pytest",summary,0),("passed",1))
 
     def test_layers_and_dependencies(self):
         from driftlock_next import checks
@@ -79,6 +106,7 @@ if 'pair' in sys.argv:
   if len(list(p.glob('*.ready')))==2: break
   time.sleep(.02)
  else: sys.exit(3)
+if "--hypothesis-show-statistics" in sys.argv: print({STATS!r})
 print("1 passed in 0.1s")
 """)
             binary.chmod(0o700)
@@ -98,6 +126,19 @@ print("1 passed in 0.1s")
             self.assertEqual(a["peak"],2)
             self.assertEqual(git("status","--porcelain"),"")
             self.assertTrue(all(x["state"]=="reused" for x in run()["results"].values()))
+            # A valid hash and ordinary pytest output cannot corroborate a property run.
+            prop=a["results"]["hypothesis"]
+            manifest=out/(prop["inputs"]+".json")
+            saved=json.loads(manifest.read_text())
+            body=Path(a["results"]["pytest"]["log"]).read_bytes()
+            Path(prop["log"]).write_bytes(body)
+            saved["sha256"]=hashlib.sha256(body).hexdigest()
+            manifest.write_text(json.dumps(saved))
+            self.assertEqual(run()["results"]["hypothesis"]["state"],"passed")
+            saved=json.loads(manifest.read_text())
+            saved["passed"]+=1
+            manifest.write_text(json.dumps(saved))
+            self.assertEqual(run()["results"]["hypothesis"]["state"],"passed")
             (repo/"other.py").write_text("x=2")
             commit()
             self.assertTrue(all(x["state"]=="reused" for x in run()["results"].values()))

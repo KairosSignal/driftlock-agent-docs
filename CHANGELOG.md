@@ -1,5 +1,10 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.4
+
+- Count completed Hypothesis properties with passing examples. Validate
+  the original statistics and count again before reusing a check.
+
 ## 0.6.0-rc.3
 
 - Plan optional pytest, Hypothesis, mypy, mutmut and TLC checks in the

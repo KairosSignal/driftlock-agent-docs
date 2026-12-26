@@ -112,6 +112,37 @@ def execute(argv, cwd, opts, logfile):
             proc.wait()
 
 
+def property_count(text):
+    """Count completed property nodes, excluding plain tests in a mixed pytest run."""
+    sections = re.split(r"(?m)^=+ Hypothesis Statistics =+[ \t]*$", text)
+    if len(sections) != 2:
+        return 0
+    nodes = set()
+    current = None
+    phase = passed = False
+    for line in sections[1].splitlines():
+        if re.fullmatch(r"\S.*::.+:", line):
+            if current or line in nodes:
+                return 0
+            current = line
+            phase = passed = False
+        elif current and re.fullmatch(r"  - during (generate|reuse) phase \(.+\):", line):
+            phase = True
+        elif cases := re.fullmatch(r"    - (\d+) passing, (\d+) failing, and \d+ invalid test cases", line):
+            if not phase or int(cases[2]):
+                return 0
+            passed |= int(cases[1]) > 0
+            phase = False
+        elif line.startswith("  - Stopped because "):
+            if not current or not passed or phase:
+                return 0
+            nodes.add(current)
+            current = None
+        elif re.match(r"^(?:=+ )?\d+ passed\b", line):
+            return len(nodes) if not current else 0
+    return 0
+
+
 def result(name, text, code):
     if code is None:
         return "timeout", 0
@@ -121,6 +152,11 @@ def result(name, text, code):
         count = re.search(r"\b(\d+) passed\b",text)
         if not count or int(count[1])==0 or re.search(r"\b\d+ (skipped|deselected|xfailed|xpassed|errors?|failed)\b",text):
             return "incomplete", 0
+        if name == "hypothesis":
+            verified = property_count(text)
+            if not 0 < verified <= int(count[1]):
+                return "incomplete", 0
+            return "passed", verified
         return "passed", int(count[1])
     if name=="mypy" and not re.search(r"Success: no issues found in [1-9]\d* source files?",text):
         return "incomplete", 0
@@ -180,8 +216,9 @@ def one(name, opts, context, parents):
                     delta = impact.analyze(dict(path=root,base_commit=prior,head=head))
                     uncertain |= bool(delta["unknown"] or set(inputs).intersection(delta["affected"]))
                 reuse = impact.reuse(expected,old,body,head,unknown=uncertain)
-                if reuse["reusable"] and result(name,body.decode(errors="replace"),0)[0]=="passed":
-                    return dict(state="reused",source=old["candidate"],log=str(original),
+                if (reuse["reusable"] and old["executor"] == name and
+                        result(name,body.decode(errors="replace"),old["exit"]) == ("passed",old["passed"])):
+                    return dict(state="reused",source=old["candidate"],passed=old["passed"],log=str(original),
                                 sha256=old["sha256"],inputs=key,seconds=time.monotonic()-start)
             except (OSError,ValueError,KeyError,TypeError,GovernanceError):
                 pass  # Incomplete or damaged evidence is a cache miss.
