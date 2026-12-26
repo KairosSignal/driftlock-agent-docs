@@ -1,5 +1,10 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.5
+
+- Validate executor acknowledgements against the dispatched revision and
+  attempt on both initial receipt and later handoff.
+
 ## 0.6.0-rc.4
 
 - Count completed Hypothesis properties with passing examples. Validate

@@ -9,6 +9,21 @@ def accepts(dispatched: str, current: str, receipt: str) -> bool:
     return bool(dispatched) and dispatched == current and receipt == "incorporated"
 
 
+def executor_receipt(digest: str, token: object, text: str) -> str:
+    """Match the native first line to a trusted dispatch of this revision."""
+    if (not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+            or not isinstance(token, str) or not re.fullmatch(digest + r"\.[0-9a-f]{32}", token)
+            or not isinstance(text, str)):
+        return "missing_receipt"
+    marker, _, body = text.partition("\n")
+    if any(line.startswith(("INCORPORATED ", "REJECTED ")) for line in body.splitlines()):
+        return "missing_receipt"
+    for verb in ("INCORPORATED", "REJECTED"):
+        if marker.removesuffix("\r") == verb + " " + token:
+            return verb.lower()
+    return "missing_receipt"
+
+
 def revision(previous: str, version: int, body: str, immediate: bool, at: str) -> dict:
     if (not isinstance(body,str) or not body.strip() or len(body.encode()) > 100000
             or type(immediate) is not bool or not isinstance(at,str) or not at):

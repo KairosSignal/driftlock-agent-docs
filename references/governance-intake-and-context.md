@@ -238,3 +238,11 @@ revision invalidates the old review, even when the candidate SHA is
 unchanged. The controller remains responsible for the authority check,
 transport and durable records. Hash comparison alone cannot authenticate
 the actor.
+
+At receipt and handoff, use `orders.executor_receipt(digest, token, text)`
+with the current revision digest, the token from its protected dispatch
+record and the corroborated native response. The first line must be
+`INCORPORATED <token>` or `REJECTED <token>`. The token combines the
+digest and a fresh 32-character lowercase hexadecimal attempt identifier
+with a period. Missing or conflicting markers leave the receipt unverified.
+A retry of the same revision has a different attempt identifier.

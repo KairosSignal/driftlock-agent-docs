@@ -72,3 +72,15 @@ class History(RuleBasedStateMachine):
 
 TestHistory=History.TestCase
 TestHistory.settings=bounded
+
+
+@bounded
+@given(st.binary(min_size=32,max_size=32),st.binary(min_size=16,max_size=16),
+       st.booleans(),st.booleans(),st.booleans())
+def test_dispatch_receipt(version,attempt,wrong_version,wrong_attempt,rejected):
+    digest=version.hex()
+    token=digest+"."+attempt.hex()
+    claimed=(sha(version) if wrong_version else digest)+"."+(sha(attempt)[:32] if wrong_attempt else attempt.hex())
+    label="REJECTED" if rejected else "INCORPORATED"
+    expected=label.lower() if claimed==token else "missing_receipt"
+    assert orders.executor_receipt(digest,token,label+" "+claimed+"\nresult")==expected

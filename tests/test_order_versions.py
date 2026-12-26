@@ -33,3 +33,16 @@ class RevisionTests(unittest.TestCase):
                 orders.verify(base,broken)
         with self.assertRaises(ValueError):
             orders.verify("a"*64,log)
+
+    def test_native_executor_marker_is_bound_to_one_dispatch(self):
+        from driftlock_next.orders import executor_receipt
+        rev="a"*64
+        token=rev+"."+"b"*32
+        for marker in ["INCORPORATED","REJECTED"]:
+            self.assertEqual(executor_receipt(rev,token,marker+" "+token+"\nsummary"),marker.lower())
+        for text in ["", "INCORPORATED", "INCORPORATED "+token+"x", "RECEIVED "+token,
+                     "INCORPORATED "+rev+"."+"c"*32, "prefix\nINCORPORATED "+token,
+                     "INCORPORATED "+token+"\nREJECTED "+token]:
+            self.assertEqual(executor_receipt(rev,token,text),"missing_receipt")
+        for malformed in [None,"",rev,rev+".abc","f"*64+"."+"b"*32]:
+            self.assertEqual(executor_receipt(rev,malformed,"INCORPORATED "+str(malformed)),"missing_receipt")
