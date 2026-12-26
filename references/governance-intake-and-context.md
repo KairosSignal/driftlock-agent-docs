@@ -106,7 +106,13 @@ The host authenticates the order, compares every matrix row, checks the
 independent project guard, and rechecks the live boundary before acting.
 Treat a missing focus view as unsupported. Global diagnosis retains its own
 exit code. Resolve errors affecting the current task, predecessors, resources
-and required rules. Preserve unrelated findings for their owners.
+and required rules. Preserve unrelated findings for their owners. Use an optional `requires`
+map from action to prerequisite IDs when a dependency also gates an earlier
+action. Inspect `dependency_chains` before resolving any affected action.
+The optional `grants` list compares single-use decisions with the current
+order and candidate. It never consumes a decision or records a review.
+The initial reading count excludes later status checks. Inspect active
+status children and expand all unresolved gates even over the display limit.
 
 The impact graph combines both sides of the diff, local changes, static Python
 imports and caller hints with declared contract groups. Inspect dynamic and

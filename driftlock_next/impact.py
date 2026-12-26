@@ -152,6 +152,13 @@ def reading(project, paths, phase, required=()):
             selected[name] = "startup"
     elif (root / "AGENTS.md").is_file():
         selected["AGENTS.md"] = "local rules"
+    startup_chars = sum(len(text_file(within(root, path))) for path in selected)
+    if entry:
+        for edge in entry.meta.get("children", []):
+            status = project.documents.get(edge.get("id"))
+            if (edge.get("propagation") == "status_only" and status and status.lifecycle == "active"
+                    and status.role == "status"):
+                selected.setdefault(status.relpath, "check applicable status and open gates")
     for name in required:
         selected[name] = "task or phase requirement"
     for doc in project.document_list if entry else ():
@@ -178,7 +185,7 @@ def reading(project, paths, phase, required=()):
         total += len(body)
         refs.append(dict(path=name, reason=why, sha256=sha(body), characters=len(body)))
     budget = entry.startup_budget if entry else {}
-    return dict(required=refs, optional={k:v for k,v in optional.items() if k not in selected},
+    return dict(required=refs, startup_characters=startup_chars, optional={k:v for k,v in optional.items() if k not in selected},
                 characters=total, expand=total > budget.get("max_characters", total)
                 or len(refs) > budget.get("max_files", len(refs)))
 

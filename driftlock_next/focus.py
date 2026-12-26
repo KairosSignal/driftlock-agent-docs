@@ -182,6 +182,16 @@ def check(root, project, request, global_result):
     if sha(text_file(task)) != sha(body):
         fail("TASK_CHANGED", rel)
     actions = policy.decisions(request, effective, blockers, meta)
+    binding = dict(request,candidate=main.get("candidate_commit"))
+    waivers = []
+    for grant in request.get("grants", []):
+        action = grant["action"]
+        decision = policy.waiver(grant, binding, action, datetime.now(timezone.utc).timestamp())
+        waivers.append(dict(action=action, id=grant.get("id"),
+                            applicable=bool(decision and action not in request.get("deny", [])
+                                            and not request.get("stopped") and phase==action
+                                            and action in request["actions"] and actions[action]["state"]=="pass"),
+                            consumed=False, counts_as_pass=False))
     return dict(state=actions[phase]["state"], phase=phase, generation=request["generation"],
                 order=request["order"], task_sha256=sha(body), navigation=navigation,
                 context=context, reading=reading, repositories=views, policy=effective, actions=actions,
@@ -191,7 +201,7 @@ def check(root, project, request, global_result):
                     "release_gates":meta.get("release_gates_open")},
                     review_original="not_verified", deployment="not_observed",
                     business="not_verified", closure="not_inferred"),
-                maintenance=impact.duplicates(views),
+                waivers=waivers, maintenance=impact.duplicates(views),
                 next_step=actions[phase]["next_step"])
 
 
@@ -232,7 +242,7 @@ def concise(report):
                     required=v["reading"]["required"], changes=list(v["impact"]["changes"]),
                     affected=len(v["impact"]["affected"]), unknown=len(v["impact"]["unknown"]),
                     validation=v["validation"], evidence=v["evidence"]) for v in focus["repositories"]],
-                conflicts=focus["conflicts"], restrictions={k:r["reasons"] for k,r in focus["actions"].items()
+                waivers=focus["waivers"], conflicts=focus["conflicts"], restrictions={k:r["reasons"] for k,r in focus["actions"].items()
                                                           if r["reasons"]},
                 next_step=focus["next_step"], authorization_granted=False,
                 details="--format json for full checks, provenance and unresolved edges")
