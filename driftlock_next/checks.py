@@ -14,7 +14,7 @@ import time
 import uuid
 
 from . import impact, policy
-from .common import git, read_json, sha, within
+from .common import GovernanceError, git, read_json, sha, within
 from .locks import resources
 from .policy import fingerprint
 
@@ -78,7 +78,7 @@ def command(name, opts):
     if name in ("pytest","hypothesis"):
         argv += ["-q","--disable-warnings","-ra","--color=no"]
         if name=="hypothesis":
-            argv += ["--hypothesis-profile="+opts.get("profile","default")]
+            argv += ["--hypothesis-show-statistics","--hypothesis-profile="+opts.get("profile","default")]
     elif name=="tlc":
         jar = Path(opts["jar"])
         require(jar.is_absolute(), "absolute TLA tools jar required")
@@ -119,17 +119,23 @@ def result(name, text, code):
         return "failed", 0
     if name in ("pytest","hypothesis"):
         count = re.search(r"\b(\d+) passed\b",text)
-        if not count or re.search(r"\b\d+ (skipped|deselected|xfailed|xpassed|errors?|failed)\b",text):
+        if not count or int(count[1])==0 or re.search(r"\b\d+ (skipped|deselected|xfailed|xpassed|errors?|failed)\b",text):
             return "incomplete", 0
         return "passed", int(count[1])
+    if name=="mypy" and not re.search(r"Success: no issues found in [1-9]\d* source files?",text):
+        return "incomplete", 0
     if name=="tlc" and "Model checking completed. No error has been found" not in text:
         return "incomplete", 0
     if name=="mutmut":
         clean = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text)
-        scores = re.findall(r"🎉\s*(\d+)\s+.*?🙁\s*(\d+)",clean)
-        if not scores or int(scores[-1][1]) or not int(scores[-1][0]):
+        scores = [line for line in clean.splitlines() if "🎉" in line and "🙁" in line]
+        if not scores:
             return "incomplete", 0
-        return "passed",int(scores[-1][0])
+        totals = re.findall(r"([🎉🫥⏰🤔🙁🔇🧙])\s*(\d+)",scores[-1])
+        killed = int(dict(totals).get("🎉",0))
+        if not killed or any(int(n) for emoji,n in totals if emoji!="🎉"):
+            return "incomplete", 0
+        return "passed", killed
     return "passed", 1
 
 
@@ -140,17 +146,23 @@ def one(name, opts, context, parents):
     try:
         argv, versions = command(name,opts)
         # Only an explicitly complete input set can survive a commit change.
-        inputs = opts["inputs"]
+        inputs = sorted(set(opts["inputs"]))
+        if inputs:
+            # Shared fixture and runner settings always participate in the key.
+            files = git(root,"ls-files","-z").stdout.split("\0")
+            inputs = sorted(set(inputs) | {x for x in files if Path(x).name in
+                {"conftest.py","pyproject.toml","setup.cfg","pytest.ini","tox.ini","mypy.ini","uv.lock"}})
         for path in inputs:
             require(within(root,path).is_file(), "expected file input")
-        listing = git(root,"ls-tree","-r","-z",head,"--",*inputs).stdout
+        listing = git(root,"--literal-pathspecs","ls-tree","-r","-z",head,"--",*inputs).stdout
         require(not inputs or len(listing.rstrip("\0").split("\0"))==len(set(inputs)),
                 "expected tracked inputs")
         closure = sha(listing)
         expected = dict(project=conf["project"],task=conf["task"],repository=str(root),
             target=conf.get("target","isolated"),command=argv,selection=name,test_body=closure,
             dependencies=fingerprint([closure,parents]),tools=versions,
-            platform=[platform.platform(),sys.version,conf["environment"]],rules=sha(Path(__file__).read_bytes()),
+            platform=[platform.platform(),sys.version,conf["environment"]],
+            rules=fingerprint([sha(Path(module.__file__).read_bytes()) for module in (impact,policy,sys.modules[__name__])]),
             fixtures=conf.get("fixtures","disposable"),database=conf.get("database","private-only"),
             configuration=fingerprint([conf["risk"],opts]))
         key = fingerprint(expected)
@@ -160,16 +172,24 @@ def one(name, opts, context, parents):
                 old = read_json(manifest)
                 original = within(out,old["file"])
                 body = original.read_bytes()
-                reuse = impact.reuse(expected,old,body,head,unknown=bool(analysis["unknown"]))
+                uncertain = bool(analysis["unknown"])
+                if old.get("candidate")!=head and inputs:
+                    # Evaluate against the actual evidence source even if the caller moved its base.
+                    prior = old["candidate"]
+                    require(re.fullmatch("[0-9a-f]{40}",prior),"invalid evidence commit")
+                    delta = impact.analyze(dict(path=root,base_commit=prior,head=head))
+                    uncertain |= bool(delta["unknown"] or set(inputs).intersection(delta["affected"]))
+                reuse = impact.reuse(expected,old,body,head,unknown=uncertain)
                 if reuse["reusable"] and result(name,body.decode(errors="replace"),0)[0]=="passed":
                     return dict(state="reused",source=old["candidate"],log=str(original),
                                 sha256=old["sha256"],inputs=key,seconds=time.monotonic()-start)
-            except (OSError,ValueError,KeyError,TypeError,impact.GovernanceError):
+            except (OSError,ValueError,KeyError,TypeError,GovernanceError):
                 pass  # Incomplete or damaged evidence is a cache miss.
         with tempfile.TemporaryDirectory(prefix="check-",dir=out) as tmp:
             work = Path(tmp)/"work"
             git(root,"clone","--quiet","--no-hardlinks","--no-checkout","--",str(root),str(work))
             git(work,"checkout","--quiet","--detach",head)
+            require(git(work,"rev-parse","HEAD").stdout.strip()==head,"wrong clone")
             if name=="mutmut" and opts.get("config"):
                 require(not (work/"setup.cfg").exists(), "existing mutation configuration")
                 (work/"setup.cfg").write_text(opts["config"],encoding="utf-8")
@@ -189,7 +209,7 @@ def one(name, opts, context, parents):
         return dict(state=state,exit=code,passed=count,inputs=key,sha256=record["sha256"],
                     log=str(log),seconds=time.monotonic()-start,
                     cause=opts.get("cause") or cause or (lines[-1][:300] if lines else state))
-    except (OSError,ValueError,KeyError,impact.GovernanceError) as exc:
+    except (OSError,ValueError,KeyError,GovernanceError) as exc:
         return dict(state="unavailable",cause=str(exc),seconds=time.monotonic()-start)
 
 
@@ -219,7 +239,7 @@ def run(root, conf, out):
         try:
             with resources(conf.get("locks",out),claims,dict(task=conf["task"],tool=k),timeout=0):
                 return one(k,opt,(root,conf,out,head,analysis),deps)
-        except impact.GovernanceError as exc:
+        except GovernanceError as exc:
             return dict(state="blocked",cause=str(exc))
     with ThreadPoolExecutor(max_workers=plan["parallel"]) as pool:
         while todo or running:

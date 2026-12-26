@@ -67,6 +67,17 @@ deploy_allowed: false
         self.assertIn("focus", data, str(data)[:300])
         return data["focus"]
 
+    def test_checks_are_planned_but_never_executed_by_focus(self):
+        repo=self.request["repositories"][0]
+        repo["checks"]={"project":{"tools":{"pytest":{"mode":"required","min_risk":1},
+                                           "tlc":{"mode":"advisory","min_risk":4}}}}
+        result=self.invoke()["repositories"][0]["check_plan"]
+        self.assertEqual(result["tools"]["pytest"]["reason"],"")
+        self.assertEqual(result["tools"]["tlc"]["reason"],"risk")
+        self.assertNotIn("results",result)
+        repo["checks"]["task"]={"parallel":0}
+        self.assertEqual(self.invoke()["state"],"blocked")
+
     def test_two_wrong_pointers_and_local_denial(self):
         result = self.invoke()
         self.assertEqual(result["context"]["task_id"], self.request["task"])

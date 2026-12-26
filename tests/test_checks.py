@@ -11,6 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 class CheckTests(unittest.TestCase):
+    def test_incomplete_evidence(self):
+        from driftlock_next import checks
+        for name,body in [("mutmut","🎉 3 🫥 1 ⏰ 0 🤔 0 🙁 0"),
+                          ("pytest","0 passed"),("mypy",""),("tlc","No errors"),
+                          ("hypothesis","1 passed, 1 skipped")]:
+            with self.subTest(name=name):
+                self.assertNotEqual(checks.result(name,body,0)[0],"passed")
+
     def test_layers_and_dependencies(self):
         from driftlock_next import checks
         tools = {"pytest": {"mode":"required","args":["tests"]},
@@ -48,7 +56,8 @@ class CheckTests(unittest.TestCase):
                 git("-c","user.name=Lab","-c","user.email=test@example.org","commit","-qm","test")
                 return git("rev-parse","HEAD")
             (repo/"tests").mkdir()
-            (repo/"tests/unit.py").write_text("assert True")
+            (repo/"tests/unit.py").write_text("import shared")
+            (repo/"shared.py").write_text("assert True")
             (repo/"other.py").write_text("pass")
             head=commit()
             # A protocol fixture to force concurrency, conflicts, skips and timeouts.
@@ -95,6 +104,9 @@ print("1 passed in 0.1s")
             Path(a["results"]["pytest"]["log"]).write_text("tampered")
             b=run()["results"]
             self.assertEqual([b[k]["state"] for k in ("pytest","hypothesis")],["passed","reused"])
+            (repo/"shared.py").write_text("assert False")
+            commit()
+            self.assertTrue(all(x["state"]=="passed" for x in run()["results"].values()))
             tools=conf["layers"]["global"]["tools"]
             for v in tools.values():
                 v.update(args=["error"],resources=["db"])

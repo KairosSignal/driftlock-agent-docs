@@ -166,6 +166,9 @@ def check(root, project, request, global_result):
         view["reading"] = impact.reading(projects[checkout],
             list(analysis["affected"]) or view.get("scope", []), phase, view.get("required", []))
         view["validation"] = policy.risks(view.get("risk", 2), effective["values"], bool(analysis["unknown"]))
+        if "checks" in view:
+            from .checks import select as check_plan
+            view["check_plan"] = check_plan(view["checks"], view.get("risk", 2), bool(analysis["unknown"]))
         view["evidence"] = []
         for suite in view.get("suites", []):
             expected = dict(suite["inputs"], project=project, task=ident, repository=view["common_dir"])
