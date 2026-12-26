@@ -6,7 +6,9 @@ from pathlib import Path
 from .common import fail, sha, text_file, within
 from .locks import exclusive, pinned_directory, anchored_read_text, anchored_replace_text
 
-def change(project_root, relative, expected_sha, replacement, *, approve, allow_create=False):
+def change(project_root, relative, expected_sha, replacement, *, approve, allow_create=False,
+           commit_guard=None):
+    """A guarded commit takes a nonblocking file lock before entering its final gate."""
     if not approve:
         fail("APPROVAL_REQUIRED", "Explicit approve is required")
     root = Path(project_root).resolve()
@@ -20,7 +22,7 @@ def change(project_root, relative, expected_sha, replacement, *, approve, allow_
     if guard.is_symlink():
         fail("UNSAFE_LOCK", "Refuse symlink lock file")
     with pinned_directory(target.parent,root) as dir_fd:
-        with exclusive(guard,dir_fd=dir_fd):
+        with exclusive(guard,dir_fd=dir_fd,blocking=commit_guard is None) as lock_fd:
             current=(anchored_read_text(dir_fd,target.name) if dir_fd is not None
                      else text_file(target) if target.exists() else "")
             digest=sha(current)
@@ -29,7 +31,17 @@ def change(project_root, relative, expected_sha, replacement, *, approve, allow_
             if expected_sha!=digest:
                 fail("VERSION_CONFLICT",f"Expected {expected_sha}; actual {digest}")
             if dir_fd is not None:
-                anchored_replace_text(dir_fd,target.name,replacement)
+                def admit():
+                    # Staging may have taken time. Refuse a replaced lock or target
+                    # before requesting the caller's short commit authorization.
+                    identity = os.stat(guard.name, dir_fd=dir_fd, follow_symlinks=False)
+                    if identity.st_nlink != 1 or not os.path.samestat(identity,os.fstat(lock_fd)):
+                        fail("LOCK_INODE_CHANGED","Lock changed during staging")
+                    if anchored_read_text(dir_fd,target.name) != current:
+                        fail("VERSION_CONFLICT","Target changed during staging")
+                    return commit_guard()
+                anchored_replace_text(dir_fd,target.name,replacement,
+                                      commit_guard=admit if commit_guard is not None else None)
             else:
                 # Non-POSIX compatibility branch; Windows requires separate
                 # platform-security verification before multiuser release.

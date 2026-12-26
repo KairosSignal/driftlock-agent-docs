@@ -47,6 +47,7 @@ def imports(source, name, modules, version, unknown):
     tree = ast.parse(source)
     aliases = {}
     dynamic = {"exec", "eval", "__import__", "getattr", "import_module", "load_plugin"}
+    loaders = {"import_module", "__import__"}
     forwards = defaultdict(set)
     for node in ast.walk(tree):
         if isinstance(node, (ast.If, ast.Try)) and any(
@@ -70,6 +71,9 @@ def imports(source, name, modules, version, unknown):
                 aliases[local] = child if child in modules else module
                 if child in ("importlib.import_module", "builtins.__import__"):
                     dynamic.add(local)
+                    loaders.add(local)
+                    # This binding may be exported without a call in this module.
+                    issue(node, "dynamic loader binding")
                 yield from edge(node, child, "import")
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -84,11 +88,16 @@ def imports(source, name, modules, version, unknown):
                 dynamic.add(local)
                 pending.append(local)
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            # A loader can escape as a callback, return value or module attribute.
+            ref = node.id if isinstance(node, ast.Name) else node.attr
+            if ref in loaders:
+                issue(node, "dynamic dispatch")
         if not isinstance(node, ast.Call):
             continue
         func = node.func
         short = getattr(func, "id", getattr(func, "attr", ""))
-        if short in dynamic:
+        if short in dynamic and short not in loaders:
             issue(node, "dynamic dispatch")
         if short in {"execute", "executemany", "executescript"}:
             issue(node, "verify SQL ownership and write effects")

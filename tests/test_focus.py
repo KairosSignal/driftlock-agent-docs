@@ -108,6 +108,42 @@ deploy_allowed: false
                 self.assertTrue(repo["validation"]["investigate"])
                 self.assertEqual(repo["validation"]["tests"], "regression")
 
+    def test_dynamic_loader_callbacks_and_exports_prevent_narrowing(self):
+        package = self.repo/"pkg"
+        package.mkdir()
+        init = package/"__init__.py"
+        (self.repo/"tests").mkdir()
+        cases = [
+            ("", "from importlib import import_module as load\nlist(map(load, ['pkg']))"),
+            ("", "import importlib as lib\nlist(map(lib.import_module, ['pkg']))"),
+            ("", "def build(): return __import__"),
+            ("from importlib import import_module as load", "from bridge import load\nload('pkg')"),
+            ("from builtins import __import__ as resolve", "import bridge\nbridge.resolve('pkg')"),
+            ("import importlib as lib\nload = lib.import_module", "from bridge import load as get\nget('pkg')"),
+            ("def load(x): return x", "from bridge import load\nlist(map(load, ['pkg']))"),
+        ]
+        for bridge, consumer in cases:
+            with self.subTest(bridge=bridge, consumer=consumer):
+                init.write_text("version = 1\n")
+                (self.repo/"bridge.py").write_text(bridge+"\n")
+                (self.repo/"tests/test_user.py").write_text(consumer+"\n")
+                self.commit()
+                head = self.git("rev-parse","HEAD")
+                self.task.write_text(self.task.read_text().replace(self.base,head))
+                self.base = head
+                self.request["repositories"][0].update(base_commit=head, risk=1)
+                init.write_text("version = 2\n")
+                view = self.invoke()["repositories"][0]
+                self.assertEqual(set(view["impact"]["changes"]), {"pkg/__init__.py"})
+                validation = view["validation"]
+                if bridge.startswith("def load"):
+                    self.assertEqual(validation["tests"], "targeted")
+                    self.assertFalse(view["impact"]["unknown"])
+                else:
+                    self.assertTrue(view["impact"]["unknown"])
+                    self.assertTrue(validation["investigate"])
+                    self.assertEqual(validation["tests"], "regression")
+
     def test_wrong_binding(self):
         for k, v in [("branch","other"), ("base_commit","0"*40), ("common_dir",str(self.root)),
                      ("candidate_commit",self.base)]:

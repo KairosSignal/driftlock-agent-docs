@@ -56,6 +56,64 @@ class IsolatedR2(unittest.TestCase):
         return problem_transition(self.root,"governance","PROBLEM-001","resolved",
                     sha(board.read_text()),"TASK-200","reports/review.md",True)
 
+    @unittest.skipUnless(os.name=="posix","requires pinned POSIX rename")
+    def test_commit_guard_is_limited_to_rename(self):
+        from contextlib import contextmanager
+        dest=self.root/"tasks/task.md"
+        initial=dest.read_text()
+        events=[]
+        real_replace,real_fsync=os.replace,os.fsync
+        @contextmanager
+        def allowed():
+            events.append("enter")
+            yield
+            events.append("exit")
+        def replace(*args,**kwargs):
+            events.append("rename")
+            real_replace(*args,**kwargs)
+        def sync(fd):
+            events.append("sync")
+            real_fsync(fd)
+        with patch("os.replace",replace),patch("os.fsync",sync):
+            change(self.root,"tasks/task.md",sha(initial),"updated",approve=True,commit_guard=allowed)
+        self.assertEqual(events,["sync","enter","rename","exit","sync"])
+        self.assertEqual(dest.read_text(),"updated")
+
+    @unittest.skipUnless(os.name=="posix","requires pinned POSIX rename")
+    def test_guard_denial_preserves_original_and_cleans_staging(self):
+        from contextlib import contextmanager
+        dest=self.root/"tasks/task.md"
+        initial=dest.read_text()
+        @contextmanager
+        def revoked():
+            raise PermissionError("revoked")
+            yield
+        with self.assertRaisesRegex(PermissionError,"revoked"):
+            change(self.root,"tasks/task.md",sha(initial),"unauthorized",approve=True,commit_guard=revoked)
+        self.assertEqual(dest.read_text(),initial)
+        self.assertFalse(list(dest.parent.glob(".driftlock-atomic-*")))
+
+    @unittest.skipUnless(os.name=="posix","requires pinned POSIX rename")
+    def test_staged_change_rejects_competing_edit_or_replaced_lock(self):
+        from contextlib import nullcontext
+        dest=self.root/"tasks/task.md"
+        lock=dest.with_name(".task.md.driftlock-write.lock")
+        original=os.fsync
+        for target in (dest,lock):
+            with self.subTest(target=target):
+                before=dest.read_text()
+                def interfere(fd):
+                    original(fd)
+                    if target==lock:
+                        lock.unlink()
+                        lock.touch(mode=0o600)
+                    else:
+                        dest.write_text("concurrent edit")
+                with patch("os.fsync",interfere),self.assertRaises(GovernanceError) as caught:
+                    change(self.root,"tasks/task.md",sha(before),"update",approve=True,commit_guard=nullcontext)
+                self.assertEqual(caught.exception.code,"LOCK_INODE_CHANGED" if target==lock else "VERSION_CONFLICT")
+                self.assertEqual(dest.read_text(),"concurrent edit")
+
     def test_final_fail_sentence_blocks_structured_pass(self):
         report=self.root/"reports/review.md"
         report.write_text(report.read_text()+"\n**Final Verdict**: FAIL\n")

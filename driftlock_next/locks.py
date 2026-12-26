@@ -1,10 +1,13 @@
 """Advisory lock without importing platform-specific modules during CLI startup."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import os
 
 @contextmanager
-def exclusive(path, *, dir_fd=None):
+def exclusive(path, *, dir_fd=None, blocking=True):
+    if not blocking and os.name != "posix":
+        from .common import fail
+        fail("LOCK_UNSUPPORTED","Nonblocking writes require POSIX locks")
     path=Path(path)
     flags=os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW",0)
     fd=_verified_file(dir_fd,path.name,flags) if dir_fd is not None else os.open(path,flags,0o600)
@@ -31,7 +34,7 @@ def exclusive(path, *, dir_fd=None):
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            fcntl.flock(fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
             if dir_fd is not None:
                 import stat
                 from .common import fail
@@ -39,7 +42,7 @@ def exclusive(path, *, dir_fd=None):
                 own=os.fstat(fd)
                 if (now.st_dev,now.st_ino)!=(own.st_dev,own.st_ino) or not stat.S_ISREG(now.st_mode):
                     fail("LOCK_INODE_CHANGED","Lock path was replaced before ownership established")
-            try: yield
+            try: yield None if blocking else fd
             finally: fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
@@ -126,17 +129,18 @@ def anchored_read_text(fd,name,limit=4194304):
     finally:
         os.close(desc)
 
-def anchored_replace_text(fd,name,text):
-    from .common import fail
+def anchored_replace_text(fd,name,text, *, commit_guard=None):
+    """Stage and flush outside any short-lived authority check around rename."""
     import secrets
     scratch=".driftlock-atomic-"+secrets.token_hex(12)
     desc=_verified_file(fd,scratch,os.O_WRONLY|os.O_CREAT|os.O_EXCL)
     try:
         payload=text.encode("utf-8")
         with os.fdopen(desc,"wb") as out:
+            desc=-1
             out.write(payload);out.flush();os.fsync(out.fileno())
-        desc=-1
-        os.replace(scratch,name,src_dir_fd=fd,dst_dir_fd=fd)
+        with (commit_guard() if commit_guard is not None else nullcontext()):
+            os.replace(scratch,name,src_dir_fd=fd,dst_dir_fd=fd)
         os.fsync(fd)
     finally:
         if desc>=0:os.close(desc)

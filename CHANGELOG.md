@@ -1,5 +1,13 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.3
+
+- Keep document staging and file lock acquisition outside the optional
+  commit guard. Guarded POSIX writes reject a busy or replaced lock and
+  recheck the target before entering the guard for the atomic rename.
+- Flag unresolved dynamic loaders passed as values or exposed for import
+  by another module, including callbacks and re-exports.
+
 ## 0.6.0-rc.2
 
 - Include enclosing Python package initializers when finding consumers of
