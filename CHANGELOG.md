@@ -1,5 +1,10 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.7
+
+- Compare full Git commit IDs in legacy prose deliveries regardless of
+  hex letter case so conflicting candidates cannot be overlooked.
+
 ## 0.6.0-rc.6
 
 - Parse complete Markdown delivery fields before considering a legacy

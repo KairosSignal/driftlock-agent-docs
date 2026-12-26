@@ -256,3 +256,10 @@ columns. Keep JSON verification separate. Mixed, duplicate or incomplete
 fields raise `ValueError` and must stay unverified. Only `None` permits
 the existing prose check. Detection is conservative, so use a complete
 structured result when mentioning reserved field names.
+
+For a legacy prose response, compare `orders.prose_commits(text)` with
+the singleton set containing the frozen lowercase Git SHA-1. Each full
+40-digit hexadecimal ID counts regardless of letter case. Repeating the
+same ID in another case still identifies one commit. Missing or conflicting
+IDs leave the handoff unverified. Keep the original response intact for
+audit and use the exact field checks for structured deliveries.

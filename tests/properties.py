@@ -101,3 +101,15 @@ def test_mixed_delivery_never_becomes_prose(key,mark,escape,separator,upper):
     except ValueError:
         return
     raise AssertionError("mixed fields treated as prose")
+
+
+@bounded
+@given(st.binary(min_size=20,max_size=20),st.integers(0,(1<<40)-1),
+       st.integers(0,39),st.sampled_from(["\n"," / "," → ",",","\r\n"]))
+def test_prose_commit_identity(raw,mask,position,separator):
+    commit=raw.hex()
+    display="".join(c.upper() if mask & (1<<i) else c for i,c in enumerate(commit))
+    other=display[:position]+("F" if commit[position]!="f" else "A")+display[position+1:]
+    assert orders.prose_commits(commit+separator+display)=={commit}
+    assert orders.prose_commits(commit+separator+other)=={commit,other.lower()}
+    assert orders.prose_commits("B"+display+separator+display+"9")==set()

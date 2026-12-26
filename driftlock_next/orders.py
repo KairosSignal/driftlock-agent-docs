@@ -72,6 +72,12 @@ def delivery_fields(text: str, names: tuple[str, ...]) -> Optional[dict[str, str
     return fields
 
 
+def prose_commits(text: str) -> set[str]:
+    """Collect distinct full Git SHA-1 IDs in a legacy prose delivery."""
+    ids = re.findall(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", text)
+    return {value.lower() for value in ids}
+
+
 def revision(previous: str, version: int, body: str, immediate: bool, at: str) -> dict:
     if (not isinstance(body,str) or not body.strip() or len(body.encode()) > 100000
             or type(immediate) is not bool or not isinstance(at,str) or not at):

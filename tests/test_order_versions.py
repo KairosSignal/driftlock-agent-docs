@@ -72,3 +72,17 @@ class RevisionTests(unittest.TestCase):
                       "s\u200btatus","**task_id:**","ＳＴＡＴＵＳ：","**status** |", "task&#95;id:"):
             with self.subTest(label=label),self.assertRaises(ValueError):
                 parse("Result "+label+" OTHER\nFrozen "+fields["commit"])
+
+    def test_prose_commits_require_whole_hex_runs_and_normalize_before_deduplication(self):
+        from driftlock_next.orders import prose_commits
+        first="0123456789abcdef"*2+"89abcdef"
+        second="f"*40
+        mixed=first[:16].upper()+first[16:]
+        self.assertEqual(prose_commits("Frozen "+mixed),{first})
+        self.assertEqual(prose_commits(f"{first.upper()} / {mixed} / {first}"),{first})
+        self.assertEqual(prose_commits(f"旧（{first}）\n新（{second.upper()}）"),{first,second})
+        self.assertEqual(prose_commits("0"*40),{"0"*40})
+        for value in ["",first[:39],"F"+first,first+"A","0"+first,first+"0",
+                      first+"f"*24,first+second,first[:-1]+"G"]:
+            with self.subTest(value=value):
+                self.assertEqual(prose_commits(value),set())
