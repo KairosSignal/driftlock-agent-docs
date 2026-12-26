@@ -2,6 +2,12 @@
 
 ## 0.6.0-rc.3
 
+- Plan optional pytest, Hypothesis, mypy, mutmut and TLC checks in the
+  focused view. Run them explicitly with a bounded parallelism setting,
+  private checkouts, result grouping and verified per-suite reuse.
+- Validate chained owner instructions and compare the dispatched revision
+  and the executor receipt before accepting review evidence.
+
 - Keep document staging and file lock acquisition outside the optional
   commit guard. Guarded POSIX writes reject a busy or replaced lock and
   recheck the target before entering the guard for the atomic rename.

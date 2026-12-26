@@ -132,3 +132,103 @@ For writers, the optional POSIX resources helper expects a common, protected
 local directory and canonical resource components. Keep the transaction
 marker across process death. Never infer success or ownership from a lock
 file left on disk.
+
+## Deterministic checks
+
+Use a trusted Python environment on Linux with Git and util-linux prlimit.
+Run `python3 -I scripts/run_checks.py ROOT CONFIG` to preview the selection.
+Supply `--evidence PRIVATE_DIR` to execute against a clean committed root.
+Keep evidence in a controller-owned directory outside all worktrees.
+Exit codes are 0 for satisfied required checks, 1 for unmet required
+checks and 2 for invalid inputs. A plan with no applicable tools has no
+test coverage. The caller must inspect the selection and remaining gates.
+
+Example configuration for this repository, using the selected environment's
+PATH. The environment ID must identify the actual interpreter, packages,
+fixture versions and runner image. Change it whenever any of them changes.
+
+```json
+{
+  "project": "example", "task": "LAB-TASK-00001", "risk": 3,
+  "environment": "lab-linux-py312-lock-42",
+  "layers": {
+    "global": {"parallel": 2, "timeout": 120, "max_mb": 2048, "cpu": 90, "file_mb": 16},
+    "project": {"tools": {
+      "pytest": {"mode": "required", "args": ["tests/test_order_versions.py"]},
+      "hypothesis": {"mode": "required", "min_risk": 2, "args": ["tests/properties.py"]},
+      "mypy": {"mode": "advisory", "args": ["--follow-imports=silent", "driftlock_next/orders.py"]},
+      "mutmut": {"mode": "off", "after": ["pytest"], "workers": 1},
+      "tlc": {"mode": "off", "jar": "/opt/tools/tla2tools.jar", "max_mb": 8192,
+              "args": ["-config", "tests/model/Coordination.cfg", "tests/model/Coordination.tla"]}
+    }},
+    "task": {"tools": {"hypothesis": {"intensity": 70}}}
+  }
+}
+```
+
+Only configure tools for the project stack. Later layers override the same
+key. Global numeric defaults apply to all tools unless explicitly overridden.
+Tool options include `min_risk` and `max_risk` inclusive from 0 to 4,
+`executable`, `args`, `after` (successful prerequisites), `resources` (exclusive
+names), and an optional project-defined common failure `cause`. A missing
+required tool fails the run. Advisory failures remain visible. Off tools
+do not run. Set the repository's `checks` field in a focus request to the
+same layers object to see the risk selection alongside impact and evidence.
+
+Each tool gets an independent Git clone, HOME, temporary directory, and
+`DRIFTLOCK_ISOLATED_ROOT`. The runner clears inherited service credentials
+and database URLs. Use disposable database fixtures owned by that
+directory and a separate network namespace. The CLI executes trusted
+project code and config. A clone alone cannot contain hostile code or
+protect a database reachable from the host. Use an external sandbox,
+including a process group or cgroup limit for tools with descendants.
+The timeout applies to the command, CPU seconds, address space and output
+file limits apply per process. Use a common trusted `locks` directory across
+runs sharing named resources. A busy external resource blocks its check.
+
+Hypothesis runs through pytest with the selected `profile` and reports
+statistics. Project tests can read `DRIFTLOCK_INTENSITY`. Mutmut uses the
+project's configuration and optional mutant filters in args. For this
+repository use `["driftlock_next.orders.x_accepts__mutmut_*"]` and set
+`config` to the following setup.cfg content in the disposable clone.
+
+```ini
+[mutmut]
+source_paths=driftlock_next/
+only_mutate=driftlock_next/orders.py
+pytest_add_cli_args_test_selection=tests/test_order_versions.py
+```
+
+The focused mutation score concerns the selected function. TLC checks a
+finite model with two jobs, one reviewer, two revisions and two starts per
+job. It checks exclusive review, version agreement and monotone usage.
+It makes no claim about transport, operating system behavior or liveness.
+Exercise those separately with the controller. Review surviving mutations
+and inconclusive results using the raw tool log.
+
+Logs and manifests are per check. Keep the evidence root private and
+authenticate it when transferring results. A run always checks the exact
+commit by default. To allow cross-commit reuse set a tool's `inputs` to a
+complete, independently reviewed list of tracked files including tests,
+rules and dependencies. Missing, skipped, damaged, stale or uncertain
+evidence cannot pass by reuse. The runner also checks the dependency graph
+against the original evidence commit and covers shared runner settings.
+Use explicit `fixtures`, `database` and `target` IDs when these vary. Keep
+the full-tree default for unknown inputs. Only test and build evidence
+can be reused this way.
+
+## Owner instructions during execution
+
+The current controller authenticates the owner and keeps the original
+order immutable. Use `orders.append` under its control lock with the expected
+head digest and a UTC timestamp. Verify the chain with `orders.verify`.
+An instruction retains the job identity, budget, restrictions and reviewer.
+Default delivery occurs at a safe boundary. Immediate delivery first
+requires proof that the interrupted attempt has stopped. Keep its files
+and receipts. A submitted instruction becomes pending on dispatch,
+received on explicit acknowledgement and incorporated or rejected on the
+executor's response. Match the revision, invocation and thread. A different
+revision invalidates the old review, even when the candidate SHA is
+unchanged. The controller remains responsible for the authority check,
+transport and durable records. Hash comparison alone cannot authenticate
+the actor.

@@ -74,6 +74,13 @@ task against a launch request on stdin. See [the focus contract](references/gove
 The existing doctor result and exit status still describe the whole project.
 Read `focus.state` separately and reject missing results. Neither verdict grants authority.
 
+Run `python3 -I scripts/run_checks.py ROOT CONFIG` to preview optional
+deterministic checks. Add `--evidence PRIVATE_DIR` to execute on Linux in
+an authorized test environment. See [check settings and versioned
+orders](references/governance-intake-and-context.md#deterministic-checks).
+The default doctor remains read-only. No extra dependencies are needed
+for the existing governance commands or standard-library test suite.
+
 ## Driftlock 0.5.0 — evidence-linked portfolio governance
 
 The optional portfolio CLI adds derived project and backlog views, typed
