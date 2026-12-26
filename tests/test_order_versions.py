@@ -46,3 +46,10 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual(executor_receipt(rev,token,text),"missing_receipt")
         for malformed in [None,"",rev,rev+".abc","f"*64+"."+"b"*32]:
             self.assertEqual(executor_receipt(rev,malformed,"INCORPORATED "+str(malformed)),"missing_receipt")
+        receipt="INCORPORATED "+token
+        self.assertEqual(executor_receipt(rev,token,receipt),"incorporated")
+        self.assertEqual(executor_receipt(rev,token,receipt+"\r\nline 1\r\nline 2"),"incorporated")
+        self.assertEqual(executor_receipt(rev,token,receipt+"\n"+receipt),"missing_receipt")
+        for malformed in ["","bad","a"*63,"x"*64]:
+            forged=malformed+"."+"0"*32
+            self.assertEqual(executor_receipt(malformed,forged,"INCORPORATED "+forged),"missing_receipt")
