@@ -1,320 +1,89 @@
 # Driftlock
 
+**Keep AI coding agents aligned with the right project, task, documentation and evidence.**
+
 [![Tests](https://github.com/KairosSignal/driftlock-agent-docs/actions/workflows/test.yml/badge.svg)](https://github.com/KairosSignal/driftlock-agent-docs/actions/workflows/test.yml)
 
-Driftlock is an agent skill and a dependency-free Python CLI for keeping
-project documentation aligned with code as a repository changes.
+Driftlock is an open-source agent skill and dependency-free Python CLI for
+documentation freshness, context engineering and evidence-based engineering
+governance. It works with Codex, Claude Code, other shell-capable agents,
+humans and CI, using the Markdown and Git records you already maintain.
 
-It detects documentation drift deterministically, propagates review impact
-through declared dependencies, routes agents through layered indexes, and keeps
-archives outside the default context.
+**Current development release: 0.6.0-rc.7 (pre-release).**
+See the [changelog](CHANGELOG.md) and [releases](https://github.com/KairosSignal/driftlock-agent-docs/releases).
 
-## See It in 14 Seconds
+## Why Driftlock?
+
+Long-running AI-assisted projects accumulate outdated instructions, overlapping
+plans, stale handoffs and large archives. Multiple agents may read different
+versions of the same document, repeat finished work or act on the wrong task.
+
+Driftlock makes document freshness and declared relationships deterministic,
+keeps the default context small, and checks task and evidence consistency
+without replacing your existing project tracker, review process or authority.
+
+## What it does
+
+| Capability | How Driftlock helps |
+| --- | --- |
+| Documentation freshness | SHA-256 checks on managed Markdown and watched code paths; Git-aware verification and dependency propagation. |
+| Context engineering | One L0 entry, progressive L1/L2 routing, startup budgets and archive isolation. |
+| Task and project governance | Named task identity, rework lineage, checkout and candidate binding, explicit Git policy and review evidence. |
+| Flexible workflow checks | Compare global, project and task settings, declared prerequisites and permitted actions through a focused diagnostic. |
+| Change impact and testing | Inspect changed consumers, declared contracts and static Python import relationships; plan optional deterministic test suites. |
+| Problem and idea intake | Keep unresolved feedback, research, ideas and plans separate from authorized implementation. |
+| Portfolio and engineering memory | Derive project/backlog views, dependency graphs, evidence-linked lessons, targeted recall and approved rule promotion. |
+| Automation | Structured JSON for agents and CI; core commands use only Python's standard library. |
+
+## See it in 14 seconds
 
 ![Driftlock animated terminal demo](assets/driftlock-demo.svg)
 
-A change to `src/auth/session.py` makes the authentication contract `STALE` and
-propagates `REVIEW_REQUIRED` only through its declared summary chain. The
-unrelated billing contract stays `CURRENT` and out of the update queue.
+This demo shows the original documentation-freshness workflow: a code change
+makes the affected authentication contract `STALE` and propagates
+`REVIEW_REQUIRED` to its declared summaries. The unrelated billing contract
+stays `CURRENT`.
 
-## Why
+## What's new in 0.6.0-rc.7
 
-Long-running projects often accumulate multiple status files, duplicated
-architecture notes, stale handoffs, and large archives. An AI agent can then
-read the wrong document, repeat completed work, or spend most of its context on
-history.
+- Named-task focus diagnostics compare a trusted launch request with the
+  project, checkout, settings, changed consumers and evidence; the whole-project
+  diagnosis stays separate.
+- Optional deterministic check planning and Linux execution support pytest,
+  Hypothesis, mypy, mutmut and TLC with bounded parallelism and evidence reuse
+  when the declared inputs and results match.
+- Stronger task-order, executor-receipt and review-handoff consistency checks,
+  including comparison of full commit IDs in legacy handoffs.
+- Explicit resource coordination and improved Python dependency analysis.
+- Retains the documentation, intake, portfolio and lesson workflows from
+  previous versions.
 
-Driftlock makes freshness deterministic. Markdown documents declare their
-identity and relationships in a small JSON index block. The CLI records reviewed
-content hashes in `.driftlock.lock.json` and reports computed states:
+See [governance, focus diagnostics and checks](references/governance-intake-and-context.md)
+and [portfolio governance](references/portfolio-governance-preview.md).
 
-- `CURRENT`
-- `STALE`
-- `REVIEW_REQUIRED`
-- `UNVERIFIED`
+### Scope and limitations
 
-## Features
+Driftlock is a governance toolkit, not an autonomous deployment controller or
+a token billing service. It does not infer permission from passing diagnostics,
+prove the truth or independence of a review, or guarantee that separate
+concurrent tasks are isolated. Optional check runners need an authorized,
+trusted environment and separately installed test tools. Static impact analysis
+is incomplete for dynamic imports and cross-language boundaries. Native Windows
+write-security and end-to-end multi-task execution isolation require separate
+validation. The core adds no database, daemon or model API dependency.
 
-- Progressive L0/L1/L2 documentation indexes
-- One project entry point for agent routing
-- SHA-256 freshness checks for documents and watched code paths
-- Dependency propagation for summaries, status, and contracts
-- Git-aware verification with dirty-path protection
-- Read-only discovery and archive planning
-- Archive isolation from startup context and active dependency graphs
-- Optional problem-register pattern that preserves unresolved feedback without
-  converting every observation into an authorized task
-- Recommended task-lifecycle semantics that distinguish review acceptance,
-  integration, deployment, rework, and final closure without imposing a universal
-  tracker schema
-- Structured JSON output for agents and CI
-- Standard-library Python with no runtime dependencies
+The pre-release is available for evaluation; the host's existing task approval,
+execution and release procedures remain authoritative.
 
-## Problem Intake Without Task Sprawl
+## Documentation
 
-Driftlock distinguishes unresolved observations from authorized work. A project
-may keep user feedback, screenshots, UX complaints, or historical defects in an
-external issue tracker or in a repository-native current problem register. The
-register is optional; the requirement is one authoritative intake path.
-
-A problem record does **not** authorize implementation. Historical feedback
-should normally start as `needs_revalidation`, then become `confirmed`,
-`obsolete`, `parked`, or linked to an authoritative task after current evidence
-is checked. Large registers should stay out of default startup context and be
-loaded only when the current task touches the affected area.
-
-See `references/problem-register-and-feedback.md` for the recommended states,
-minimum fields, task boundary, deduplication rules, and a Driftlock index
-example.
-
-## Driftlock 0.6.0-rc.7
-
-Use `doctor check ROOT --project ID --focus - --format json` to compare a named
-task against a launch request on stdin. See [the focus contract](references/governance-intake-and-context.md).
-The existing doctor result and exit status still describe the whole project.
-Read `focus.state` separately and reject missing results. Neither verdict grants authority.
-
-Run `python3 -I scripts/run_checks.py ROOT CONFIG` to preview optional
-deterministic checks. Add `--evidence PRIVATE_DIR` to execute on Linux in
-an authorized test environment. See [check settings and versioned
-orders](references/governance-intake-and-context.md#deterministic-checks).
-The default doctor remains read-only. No extra dependencies are needed
-for the existing governance commands or standard-library test suite.
-
-## Driftlock 0.5.0 — evidence-linked portfolio governance
-
-The optional portfolio CLI adds derived project and backlog views, typed
-relationships, task dependency analysis, evidence-linked lessons, targeted
-recall, and approved rule promotion. It reuses existing project records and
-review gates rather than adding a database or background service.
-
-See [portfolio governance](references/portfolio-governance-preview.md) for
-commands, requirements and limitations.
-
-## Historical development notes
-
-## Driftlock Unified 0.4.5 — R5 explicit acceptance-attestation protocol
-
-R5 independently reviewed v0.4.4 (69e5ef4) and reported FAIL:
-Markdown _FAIL_ / __FAIL__ still bypassed outcome-word parsing.
-
-v0.4.5 does **not** attempt another natural-language classifier. Terminal
-Problem closure now requires a dedicated, tracked, unchanged acceptance-only
-attestation with **exactly four scalar metadata fields** and a short fixed
-heading (or no body). Arbitrary Markdown body content is denied, including
-negative/positive prose, emphasis, tables or alternate verdicts.
-
-The four fields are exactly:
-- task_id: exact authoritative closed TASK identifier
-- verdict: PASS
-- review_status: accepted
-- candidate_commit: exact 40-character lowercase candidate SHA
-
-Example:
-
-    ---
-    task_id: TASK-200
-    verdict: PASS
-    review_status: accepted
-    candidate_commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    ---
-    # Independent acceptance attestation
-
-The report must be HEAD-committed and match the current local file. It is a
-closure *protocol artifact*, not a substitute for independent source review.
-Rich reviewer notes and historical FAIL records remain in separate tracked
-reports and must be independently checked before acceptance is authorized.
-
-A reviewer saying PASS in a Git file alone cannot cryptographically prove
-independence or factual correctness. An operator must verify review provenance
-and explicitly authorize transition. No model inferred acceptance from prose.
-Existing approvals are not migrated or rewritten automatically.
-
-No installed Skill, Company Control authority, Amazon service or production
-environment is touched by this candidate. Independent R6 review is required.
-
-## Driftlock Unified 0.4.4 — R4 minimal acceptance-gate repair candidate
-
-R4 independently reviewed Skill 938dd761 / Company Control a551ac6
-and returned FAIL. This isolated candidate fixes R4's two incomplete gates:
-
-- For **terminal Problem resolution only**, a dedicated HEAD-committed review
-  report must contain an exact structured PASS but no standalone negative
-  outcome token anywhere in its Markdown body. This intentionally refuses
-  reports discussing historical FAIL results; write a short clean acceptance
-  record instead. This is a fail-closed protocol, not a free-text sentiment
-  classifier. It prevents punctuation, Markdown layout and multiline variants
-  from creating an alternative terminal verdict.
-- Current TASK context and task.check call the same identity-aware rework
-  predecessor gate. Missing, duplicate and wrong-owner references block both
-  paths. Historical records without an explicit rework_of declaration are
-  reported as legacy review warnings, without rewriting old records.
-- Adds adversarial tests for negative outcome variants, R1/R10 absence,
-  project-owner mismatch, positive closure and legacy compatibility.
-- Retains v0.4.3 Git safety boundaries. No current task switch,
-  installation, GitHub publication, production deployment or remote API run.
-
-This candidate requires independent R5 review; the previous R4 report remains
-an immutable separate audit artifact.
-
-## Driftlock Unified 0.4.3 — R3 final-gate repair candidate
-
-R3 independent review of Skill 9f7ae14 and Company Control a551ac6 was FAIL,
-with three remaining HIGH issues and one MEDIUM check-schema issue.
-
-This isolated revision:
-- Rejects multi-line Markdown FAIL/rejected review conclusions and split
-  phrases indicating the reviewed candidate is not independently verified;
-  requires structured, HEAD-committed PASS and exact TASK/commit identity.
-- Runs predecessor existence, uniqueness and ownership checks in current
-  context in addition to task checks, covering correctly named R1 and R10
-  predecessors that are absent from the actual authoritative repository.
-- Disables Git optional writes, fsmonitor hooks and unsafe inherited repo
-  execution options in BOTH the original five-command checker and new
-  governance operations, including the doctor subprocess.
-- Validates doctor result-state vocabulary and agreement between check
-  results and exit codes. UNKNOWN/BLOCKED document states cannot be treated
-  as a clean pass.
-- Adds read-only security configuration and negative lifecycle regression
-  tests, with no change to existing business or deployment authority.
-
-This version remains a candidate. It cannot authorize installation, release
-or deployment merely because its unit tests pass. Actual Windows operation,
-same-UID hostile filesystem races and distributed clones remain explicitly
-outside the local guarantees.
-
-## Driftlock Unified 0.4.2 — R2 focused security repair candidate
-
-R2 independent review of 531c779 (Skill) and a551ac6 (Company Control)
-was FAIL: three HIGH fixed, seven partial, plus two new findings.
-This separate worktree addresses the cited R2 edge cases without touching
-frozen R2 inputs. It is still a *candidate*, NOT cleared for installation.
-
-- Structured PASS reviews with duplicate or contradictory verdicts and
-  explicit negative text cannot close a problem.
-- Versioned TASK lifecycle and rework lineage produce the same hard failures
-  from task.check and context.check; no implied release from Review PASS.
-- Company aggregation cannot edit other projects' formal plans or weaken
-  the owning project's remote policy.
-- Doctor validates the complete built-in check schema and uses exit 1 for
-  review_required. It never runs the external handoff automatically.
-- Git checks are read-only with optional locks disabled.
-- Quoted task IDs on local branches are included in number reservations.
-- POSIX authoritative writes are pinned to verified directory descriptors;
-  lock files are checked for regular inode identity. All cooperating PLAN
-  writers serialize through a graph-level lock and reject unhealthy graphs.
-  Same-UID hostile filesystem mutation and native Windows security require
-  separate platform threat-model verification before release.
-- References now reflect the actual handoff procedure.
-
-## Previous 0.4.1 Candidate (failed R2)
-
-The predecessor v0.4.0 candidate failed independent Review with ten HIGH and
-three MEDIUM findings. This local R1 repair hardens the existing code:
-
-- Problem closure requires a tracked, committed, unchanged structured PASS
-  report with exact TASK and candidate SHA plus matching accepted review state.
-  A positive word in failed or unrelated prose is never sufficient.
-- Problem updates preserve existing Gate and multi-TASK context.
-- Scoped project reads/writes enforce record ownership and normalized aliases.
-  Company-wide overview permissions cannot edit another project's formal PLAN.
-- TASK Review, release permissions, candidate state and Git are checked
-  independently. Legacy identifiers are preserved and reported as such.
-- Read-only doctor never automatically executes project-provided scripts.
-  Run the authoritative Company Control handoff separately. Stale documents
-  produce review_required rather than silently reporting all current.
-- The prefix allocator scans local registered worktrees plus committed TASK
-  records in local branches; the Git-common-dir ledger is still only a local
-  guarantee. Task reservations do not authorize construction.
-- Portable locking removes unconditional fcntl imports. POSIX ledger parents
-  reject symlinks. Actual Windows smoke remains required before release.
-- PLAN transitions validate the resulting graph before any authorized write.
-- Skill install comparison uses the complete runtime/contract manifest.
-- Company Control uses independent project pointers, corrected aliases and
-  five additional Driftlock-managed planning/intake documents.
-
-This remains an uninstalled, unpublished candidate, awaiting independent R2
-Review. There is no additional model API invocation or deployment.
-
-## Previous 0.4.0 Candidate (failed R1)
-
-This candidate reuses the current AI for natural-language interpretation.
-No separate AI model, API key, prompt-router configuration or unattended agent
-is involved. See references/ai-operator-contract.md for correct behavior when
-a user interrupts construction with a question, new idea or feedback.
-
-Task-ID reservations are synchronized across worktrees sharing one Git common
-directory. This is a local-host guarantee, NOT distributed global uniqueness.
-Independent clones must reconcile with their authoritative Company Control
-before assigning an actual construction TASK. Reservation metadata is stored
-in Git's shared metadata and needs an independent backup.
-
-Adds end-to-end governance operations for company-scale local-only engineering,
-without replacing existing Company Control TASK and Problem Register authority.
-
-Production-grade deterministic operations included in this development candidate:
-
-- Read the existing markdown Problem Register, propose similar-issue matches
-  without silently merging, capture new feedback into its existing table,
-  reconcile related TASK states and apply authorized lifecycle transitions.
-- Validate formal PLAN status and dependency/supersedes graph, trace consumers
-  and perform explicitly approved, exact-hash status changes.
-- Reserve project-prefixed TASK IDs with single-filesystem locking; reservation
-  never grants construction approval and is not a distributed allocator.
-- Audit Git worktrees/branches, unique unmerged commits and remote divergence.
-- Detect installed Skill version drift and diagnose cross-project handoffs.
-- Apply a local-only remote policy only when explicitly configured.
-
-Use commands such as:
-
-    python3 scripts/driftlock.py problem reconcile /path/to/company --project governance
-    python3 scripts/driftlock.py problem candidates /path/to/company --project governance --text "observed bug"
-    python3 scripts/driftlock.py plan validate /path/to/company --project governance
-    python3 scripts/driftlock.py task reserve /path/to/company --project governance --expected-sha CURRENT_HASH --approve
-    python3 scripts/driftlock.py skill status /path/to/company --installed /root/.codex/skills/driftlock
-
-Writer commands require explicit authorization, IDs, provenance and/or version
-hashes. Semantic interpretation and verification evidence remain human/AI-assisted
-under existing project rules. The new CLI never pushes, deploys, deletes or
-changes an active TASK pointer.
-
-See tests/test_end_to_end.py and references for supported state transitions.
-
-Adds opt-in multi-project governance with one installable Skill, preserving the
-original five CLI commands and unchanged index schema/lock format.
-
-Use the existing scripts/driftlock.py entry point:
-
-    python3 scripts/driftlock.py project list /path/to/control
-    python3 scripts/driftlock.py doctor check /path/to/control
-    python3 scripts/driftlock.py git audit /path/to/control
-    python3 scripts/driftlock.py intake propose /path/to/control --kind idea --text "new idea"
-
-For multi-project routing, adapt examples/company-control/projects.json into
-the target project's .driftlock/projects.json. Use --project when multiple
-logical projects are registered.
-
-For durable user-authorized intake, configure idea/problem/research paths,
-then run intake record with --project, --kind, --text, --id, --source,
---expected-sha (SHA-256 of the current file, empty file if none) and --approve.
-It atomically appends unverified input and returns the actual path/hash.
-It does not create TASKs, switch context, deploy, push, or execute paid calls.
-
-See references/governance-intake-and-context.md and
-references/governance-planning-and-identity.md.
-
-The local candidate has NOT replaced the installed Codex Skill and has NOT
-been published to GitHub. Deployment/installation remain separate actions.
-
-## Previous Release: 0.2.2
-
-`0.2.2` adds recommended task lifecycle/status semantics so repository-native
-projects can distinguish implementation, review acceptance, integration,
-deployment, rework, and final closure. It also adds a concrete repository
-problem-register adoption checklist while preserving the rule that problem intake
-does not authorize implementation.
-
-There is no index-schema change and no breaking CLI command change from `0.2.1`.
+- [Agent skill and operating guidance](SKILL.md)
+- [Documentation architecture](references/four-layer-architecture.md) and [index schema](references/index-schema-v2.md)
+- [Project identity and planning](references/governance-planning-and-identity.md)
+- [Task lifecycle and status](references/task-lifecycle-and-status.md) and [problem intake](references/problem-register-and-feedback.md)
+- [Portfolio governance and evidence-linked lessons](references/portfolio-governance-preview.md)
+- [Migration playbook](references/migration-playbook.md)
+- [Changelog and historical releases](CHANGELOG.md)
 
 ## Agent Compatibility
 
@@ -404,19 +173,30 @@ python3 scripts/driftlock.py archive-plan /path/to/project
 
 Add `--format json` for automation.
 
-`discover`, `check`, `impact`, and `archive-plan` are read-only. `verify` is the
-only writing command, and it writes only `.driftlock.lock.json` atomically.
+`discover`, `check`, `impact`, and `archive-plan` are read-only. In the core
+freshness workflow, `verify` writes only `.driftlock.lock.json` atomically.
+Governance commands include additional explicitly approved writes; consult the
+corresponding reference before using them. The default doctor is read-only.
+
+Explore the governance command groups with `--help`:
+
+```bash
+python3 scripts/driftlock.py doctor --help
+python3 scripts/driftlock.py portfolio --help
+python3 scripts/driftlock.py task --help
+python3 scripts/driftlock.py context --help
+```
 
 CLI JSON reports and generated lock files include `tool_version`. The current
-release line is `0.2.2`.
+development release is `0.6.0-rc.7`.
 
 ## File Format
 
-Driftlock uses its own v0.2 format:
+The core documentation index and lock format retain schema version 2:
 
 - `.driftlock.lock.json` stores verified document state.
 - `driftlock-index` is the Markdown metadata fence.
-- `scripts/driftlock.py` is the only CLI implementation.
+- `scripts/driftlock.py` is the main CLI entry point.
 
 The target repository is always selected at runtime with `project_root`; none of these identifiers are a target-project name.
 
@@ -479,7 +259,8 @@ candidates without inventing authority or moving files.
 
 Driftlock never automatically rewrites semantic content, assigns authority,
 moves documents, or deletes archives. Those remain explicit human or agent
-decisions.
+decisions. For governed tasks, use the configured project's task and review
+procedures alongside the read-only diagnostics.
 
 ## Exit Codes
 
@@ -490,8 +271,9 @@ decisions.
 | `2` | Structural error or refused verification |
 | `3` | Argument, Git, permission, JSON, or filesystem failure |
 
-CI wrappers should treat `0` and `1` as non-blocking and block only on `2` or
-`3`.
+For the core documentation diagnostic, CI wrappers can treat `0` and `1` as
+non-blocking and block on `2` or `3`. Governance commands have their own
+contracts; a global doctor exit code is not a focused-task verdict.
 
 ## Test
 
@@ -501,6 +283,4 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 ## License
 
-MIT
-### Portfolio governance
-See [portfolio governance](references/portfolio-governance-preview.md) for the optional CLI and strict evidence boundaries.
+[MIT](LICENSE).
