@@ -85,9 +85,10 @@ def pinned_directory(directory, anchor):
         for part in directory.relative_to(anchor).parts:
             descriptor=os.open(part,flags,dir_fd=fds[-1])
             fds.append(descriptor)
-        yield fds[-1]
     except (OSError,ValueError) as exc:
         fail("UNSAFE_MUTATION_ROOT",f"Cannot pin directory: {exc}")
+    else:
+        yield fds[-1]
     finally:
         for fd in reversed(fds):
             os.close(fd)

@@ -30,7 +30,7 @@ def load(root):
             }],
         }
     spec = read_json(config)
-    if spec.get("schema_version") != 1:
+    if type(spec.get("schema_version")) is not int or spec.get("schema_version") != 1:
         fail("REGISTRY_VERSION", "Unsupported registry schema")
     projects = spec.get("projects")
     if not isinstance(projects, list) or not projects:

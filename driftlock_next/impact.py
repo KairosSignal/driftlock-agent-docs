@@ -81,6 +81,10 @@ def analyze(view):
             unknown.append(dict(path=path, reason="non-Python boundary"))
     if len(modules) > 3000:
         unknown.append(dict(reason="module limit"))
+    unsupported = [p for p in sorted(paths) if p.endswith((".js",".ts",".tsx",".java",".go",".rs",".sql"))]
+    if unsupported and any(p.endswith(".py") for p in changed):
+        unknown.append(dict(reason="cross-language consumers not inferred", count=len(unsupported),
+                            samples=unsupported[:8]))
     for name in sorted(modules.values())[:3000] if changed else ():
         for version in (["base", "current"] if name in changed else ["current"]):
             try:
@@ -124,6 +128,7 @@ def analyze(view):
                    for k, v in hashes.items() if k.startswith("current:"))):
         fail("INPUTS_CHANGED", "recompute impact")
     return dict(changes=changed, affected=chain, edges=relevant,
+                modules={k[8:]: v for k,v in hashes.items() if k.startswith("current:")},
                 tests=sorted(x for x in chain if x.startswith("tests/")),
                 unknown=unknown, completeness="static lower bound", sources_sha256=fingerprint(hashes))
 
@@ -132,7 +137,16 @@ def reading(project, paths, phase, required=()):
     """The optional display budget never discards a mandatory input."""
     root = project.root
     selected, optional = {}, {}
-    entry = project.entry
+    def local(doc):
+        path = Path(doc.relpath)
+        return (path.parts[0] not in ("examples", "fixtures", "tests", "archive")
+                and not any((root / parent / ".git").exists() for parent in path.parents if parent.parts))
+
+    entries = [d for d in project.document_list if local(d) and d.level == 0
+               and d.role == "project_entry" and d.lifecycle == "active"]
+    if len(entries) > 1:
+        fail("AMBIGUOUS_ENTRY", str(root))
+    entry = entries[0] if entries else None
     if entry:
         for name in [entry.relpath, *entry.startup]:
             selected[name] = "startup"
@@ -141,7 +155,7 @@ def reading(project, paths, phase, required=()):
     for name in required:
         selected[name] = "task or phase requirement"
     for doc in project.document_list if entry else ():
-        if doc.lifecycle != "active":
+        if doc.lifecycle != "active" or not local(doc):
             continue
         hints = doc.meta.get("read_when", {}).get("any", [])
         if any(fnmatch.fnmatchcase(path, pattern) or Path(path).match(pattern)
@@ -193,3 +207,20 @@ def reuse(expected, evidence, original, candidate, *, unknown=False):
     if unknown or (source != candidate and evidence.get("independent") is not True):
         reasons.append("dependency_scope_unproven")
     return dict(reusable=not reasons, reasons=reasons, source=source, inputs_sha256=fingerprint(expected))
+
+
+def duplicates(views):
+    """Flag identical changed modules, including known users, without inferring removability."""
+    hits = defaultdict(list)
+    for view in views:
+        graph = view["impact"]
+        for path,digest in graph["modules"].items():
+            if digest == sha(b""):
+                continue
+            hits[digest].append(dict(root=view["path"],path=path,changed=path in graph["changes"],
+                                    known_users=sorted({e["source"] for e in graph["edges"]
+                                                       if e["target"] == path})))
+    return [dict(sha256=digest,locations=locations,
+                 recommendation="check entry points and ownership before consolidating",safe_to_remove=False)
+            for digest,locations in sorted(hits.items())
+            if len(locations)>1 and any(x["changed"] for x in locations)]

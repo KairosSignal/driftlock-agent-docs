@@ -20,13 +20,13 @@ def require(condition, code, detail):
 def repository(item, phase, blockers):
     path = item["path"]
     repo = Path(path)
-    require(str(repo.resolve(strict=True)) == path, "NONCANONICAL_TREE", path)
-    require(git(repo, "rev-parse", "--show-toplevel").stdout.strip() == path,
+    require(Path(repo.resolve(strict=True)) == repo and repo.is_absolute() and str(repo) == path, "NONCANONICAL_TREE", path)
+    require(Path(git(repo, "rev-parse", "--show-toplevel").stdout.strip()) == repo,
             "WRONG_TREE", path)
     common = git(repo, "rev-parse", "--git-common-dir").stdout.strip()
     require(str((repo / common).resolve()) == item["common_dir"], "WRONG_REPOSITORY", common)
     worktrees = git(repo, "worktree", "list", "--porcelain", "-z").stdout.split("\0")
-    require("worktree " + path in worktrees, "UNREGISTERED_TREE", path)
+    require(any(Path(v[9:]) == repo for v in worktrees if v.startswith("worktree ")), "UNREGISTERED_TREE", path)
     branch = git(repo, "symbolic-ref", "--short", "HEAD").stdout.strip()
     require(branch == item["branch"], "WRONG_BRANCH", branch)
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
@@ -37,13 +37,20 @@ def repository(item, phase, blockers):
     require(not behind, "BASE_DIVERGED", dict(base=base, head=head, ahead=ahead, behind=behind))
     candidate = item["candidate_commit"]
     require(candidate is None or candidate == head, "CANDIDATE_MISMATCH", head)
+    observed = item.get("last_observed_commit")
+    relation = "unknown"
+    if observed and re.fullmatch("[0-9a-f]{40}", observed):
+        result = git(repo, "rev-list", "--left-right", "--count", observed+"..."+head, check=False)
+        if result.returncode == 0:
+            left, right = map(int, result.stdout.split())
+            relation = "diverged" if left and right else "ahead" if right else "behind" if left else "same"
     dirty = bool(git(repo, "status", "--porcelain", "-uall").stdout)
     if phase not in ("develop", "test", "rework"):
         require(candidate == head and not dirty, "FREEZE_REQUIRED", path)
     if dirty:
         for action in ("review", "merge", "deploy"):
             blockers[action].append("dirty_worktree")
-    return dict(item, head=head, ahead=ahead, behind=behind, dirty=dirty)
+    return dict(item, last_observation_relation=relation, head=head, ahead=ahead, behind=behind, dirty=dirty)
 
 
 def check(root, project, request, global_result):
@@ -84,15 +91,55 @@ def check(root, project, request, global_result):
     recall(root, project, context)
     blockers["*"].extend(context["governance_blocking"])
     blockers["*"].extend(x for x in context["git"]["blocking"] if x != "dirty_worktree")
-    if meta.get("status") == "ready_for_review" and meta.get("review_status") not in (
-            "pending", "pass_with_conditions"):
-        blockers["*"].append("invalid_review_state")
-    if meta.get("status") in ("closed", "deferred", "blocked", "deployed"):
+    blockers["*"].extend(audit.task_lifecycle_blockers(meta))
+    docs = global_result.get("checks", {}).get("documents", {})
+    if docs.get("blocking"):
+        errors = docs.get("blocking_errors", [])
+        if errors and all(e.get("code") == "UNMANAGED_PROJECT" for e in errors):
+            for action in ("review", "merge", "deploy", "migrate", "restore"):
+                blockers[action].append("unmanaged_authority")
+        else:
+            blockers["*"].append("document_structure_unverified")
+    if context.get("engineering_memory",{}).get("state") == "review_required":
+        blockers["*"].append("mandatory_rules_unconfirmed")
+    if meta.get("status") not in ("in_progress", "ready_for_review", "rework_required",
+                                  "accepted", "accepted_pending_integration", "integrated",
+                                  "ready_for_deploy", "integrated_pending_deploy"):
         blockers["*"].append("inactive_task")
+    if meta.get("status") != "in_progress":
+        blockers["develop"].append("not_in_progress")
+    if meta.get("status") != "ready_for_review" or meta.get("candidate_state") != "frozen":
+        blockers["review"].append("review_requires_frozen_submission")
+    if meta.get("review_status") != "pass":
+        blockers["merge"].append("review_unconfirmed")
+        blockers["deploy"].append("review_unconfirmed")
+    for action in ("deploy","migrate","restore"):
+        if not request.get("target"):
+            blockers[action].append("target_unverified")
     deps = portfolio.dependencies(root, project)
     row = next((r for r in deps["tasks"] if r["id"] == ident), {})
-    for action in ("merge", "deploy"):
+    linked = {}
+    queue = [(ident, [])]
+    while queue:
+        name, chain = queue.pop()
+        if name in linked:
+            continue
+        node = records.get(name)
+        linked[name] = dict(chain=chain+[name], path=node["path"] if node else None)
+        if node:
+            for dep in portfolio.metadata_links(node, "depends_on", warnings):
+                queue.append((dep, chain+[name]))
+    for action in ("merge", "deploy", "migrate", "restore"):
         blockers[action].extend(row.get("unresolved", []))
+        for name in linked.keys() - {ident}:
+            item = records.get(name)
+            if not item or not item["project"] or (item["kind"] == "task" and not portfolio.verified_terminal(item)):
+                blockers[action].append("dependency_unverified:"+name)
+    for action, needs in request.get("requires", {}).items():
+        require(action in policy.ACTIONS and isinstance(needs, list), "INVALID_DEPENDENCY", action)
+        for name in needs:
+            if name not in records or not portfolio.verified_terminal(records[name]):
+                blockers[action].append("dependency_unverified:"+name)
     conflicts = [c for c in deps["resource_conflicts"] if any(r["id"] == ident for r in c["tasks"])]
     card = within(pr, p["handoff"], allow_missing=True)
     pointers = {"registry": p.get("active_task"),
@@ -105,22 +152,46 @@ def check(root, project, request, global_result):
     required = [rel]
     if meta.get("rework_of") in records:
         required.append(Path(records[meta["rework_of"]]["path"]).relative_to(pr).as_posix())
-    reading = impact.reading(Project.load(pr), [rel], phase, required)
+    for name in sorted(linked.keys() - {ident}):
+        path = linked[name]["path"]
+        if path and Path(path).is_relative_to(pr):
+            required.append(Path(path).relative_to(pr).as_posix())
+    projects = {pr: Project.load(pr)}
+    reading = impact.reading(projects[pr], [rel], phase, required)
     for view in views:
         analysis = view["impact"] = impact.analyze(view)
-        view["reading"] = impact.reading(Project.load(view["path"]),
+        checkout = Path(view["path"])
+        if checkout not in projects:
+            projects[checkout] = Project.load(checkout)
+        view["reading"] = impact.reading(projects[checkout],
             list(analysis["affected"]) or view.get("scope", []), phase, view.get("required", []))
         view["validation"] = policy.risks(view.get("risk", 2), effective["values"], bool(analysis["unknown"]))
-        view["evidence"] = [impact.reuse(suite["inputs"], suite["result"],
-            within(view["path"], suite["original"]).read_bytes(), view["head"],
-            unknown=bool(analysis["unknown"]) or view["dirty"]) for suite in view.get("suites", [])]
+        view["evidence"] = []
+        for suite in view.get("suites", []):
+            expected = dict(suite["inputs"], project=project, task=ident, repository=view["common_dir"])
+            source = within(view["path"], suite["original"], allow_missing=True)
+            original = source.read_bytes() if source.is_file() and source.stat().st_size <= 16777216 else None
+            view["evidence"].append(impact.reuse(expected, suite["result"], original, view["head"],
+                unknown=bool(analysis["unknown"]) or view["dirty"]))
+        if repository(view, phase, blockers)["head"] != view["head"]:
+            fail("INPUTS_CHANGED", view["path"])
+    for source, refs in [(pr, reading)] + [(Path(v["path"]), v["reading"]) for v in views]:
+        for ref in refs["required"]:
+            if sha(text_file(within(source, ref["path"]))) != ref["sha256"]:
+                fail("READING_CHANGED", ref["path"])
     if sha(text_file(task)) != sha(body):
         fail("TASK_CHANGED", rel)
     actions = policy.decisions(request, effective, blockers, meta)
     return dict(state=actions[phase]["state"], phase=phase, generation=request["generation"],
                 order=request["order"], task_sha256=sha(body), navigation=navigation,
                 context=context, reading=reading, repositories=views, policy=effective, actions=actions,
-                dependencies=row, conflicts=conflicts, global_state=global_result["state"],
+                dependencies=row, dependency_chains=linked, conflicts=conflicts, global_state=global_result["state"],
+                observations=dict(task={"source":str(task),"status":meta.get("status"),
+                    "review":meta.get("review_status"),"candidate_state":meta.get("candidate_state"),
+                    "release_gates":meta.get("release_gates_open")},
+                    review_original="not_verified", deployment="not_observed",
+                    business="not_verified", closure="not_inferred"),
+                maintenance=impact.duplicates(views),
                 next_step=actions[phase]["next_step"])
 
 
@@ -143,3 +214,25 @@ def diagnose(root, project, script):
         portfolio._window.reset(token)
     view.update(authorization_granted=False, observed_at=datetime.now(timezone.utc).isoformat())
     return {"focus": view, **report}
+
+
+def concise(report):
+    """Keep the machine report expandable without printing every static edge."""
+    focus = report["focus"]
+    if "context" not in focus:
+        return focus
+    context = focus["context"]
+    memory = context.get("engineering_memory", {})
+    return dict(project=context["project_id"], task=context["task_id"], phase=focus["phase"],
+                state=focus["state"], global_state=report["state"], navigation=focus["navigation"],
+                task_path=context["task_path"], status=context["status"], review=context["review_status"],
+                required_rules=memory.get("required_rules", []), checks=memory.get("checks", []),
+                sources=focus["reading"]["required"], expand=focus["reading"]["expand"],
+                repositories=[dict(path=v["path"], branch=v["branch"], head=v["head"], dirty=v["dirty"],
+                    required=v["reading"]["required"], changes=list(v["impact"]["changes"]),
+                    affected=len(v["impact"]["affected"]), unknown=len(v["impact"]["unknown"]),
+                    validation=v["validation"], evidence=v["evidence"]) for v in focus["repositories"]],
+                conflicts=focus["conflicts"], restrictions={k:r["reasons"] for k,r in focus["actions"].items()
+                                                          if r["reasons"]},
+                next_step=focus["next_step"], authorization_granted=False,
+                details="--format json for full checks, provenance and unresolved edges")

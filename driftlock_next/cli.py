@@ -207,6 +207,9 @@ def run(args, base_script):
         raise ValueError("Unrecognized governance command")
     if args.format == "json":
         print(json.dumps(data, ensure_ascii=False, indent=2))
+    elif "focus" in data:
+        from .focus import concise
+        print(json.dumps(concise(data), ensure_ascii=False, indent=2))
     else:
         print(f"{data['command']}: {data.get('project_id','')}")
         print(json.dumps({key: val for key, val in data.items() if key not in ("command", "schema_version")},

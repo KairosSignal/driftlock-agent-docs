@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import json
 import re
-from .common import fail, frontmatter, response, text_file, within
+from .common import GovernanceError, fail, frontmatter, response, text_file, within
 from .registry import load
 from .ownership import owner, NAMED_TASK
 from .audit import TASK_ID, task_lifecycle_blockers
@@ -89,7 +89,13 @@ def _inventory(root, project=None):
                 if not isinstance(ident,str) or not ID.fullmatch(ident) or (kind=="task" and not TASK_ID.fullmatch(ident)):
                     warnings.append({"code":"INVALID_ID", "path":str(f)})
                     continue
-                own = owner(m, kind, p) or (p["id"] if len(projects)==1 else None)
+                try:
+                    own = owner(m, kind, p) or (p["id"] if len(projects)==1 else None)
+                except GovernanceError as exc:
+                    if _window.get() is None:
+                        raise
+                    warnings.append(dict(code=exc.code, path=str(f), id=ident))
+                    own = None
                 r = {"id":ident,"kind":kind,"project":own,"path":str(f),"status":m.get("status"),"review":m.get("review_status"),"title":m.get("title"),"meta":m,"body":body}
                 records.setdefault(ident,[]).append(r)
         for kind, rel in p.get("intake",{}).items():

@@ -75,6 +75,23 @@ class KnowledgeRelationsTests(unittest.TestCase):
         data=k.preflight(self.root,"amazon_agent")
         self.assertEqual(data["state"],"advisory")
         self.assertTrue(data["lessons"][0]["stale_promotion"])
+    def test_ninth_mandatory_rule_survives_display_limit(self):
+        from driftlock_next.cli import recall
+        for n in range(9):
+            cause = f"case-{n}"
+            result = self.learn(cause=cause)
+            event = k._events(k._header(Path(result["path"]).read_text()))[0]["id"]
+            for level in ("L2","L3","L4"):
+                result = k.promote(self.root, "amazon_agent", cause, level, event, result["sha256"],
+                                   True, "explicit_task_scope" if level == "L4" else None)
+        result = dict(task_id="AMZ-TASK-00001")
+        recall(self.root,"amazon_agent",result)
+        memory = result["engineering_memory"]
+        self.assertEqual(len(memory["lessons"]),8)
+        self.assertEqual(len(memory["required_rules"]),9)
+        self.assertEqual(len(memory["checks"]),9)
+        self.assertEqual(result["state"],"blocked")
+
     def test_graph_structured_not_semantic_and_sync(self):
         self.task(extra="intake_ids: [IDEA-X]")
         (self.root/"reports/e.md").write_text("---\ntask_id: AMZ-TASK-00001\nverdict: FAIL\n---\n# Findings\n")

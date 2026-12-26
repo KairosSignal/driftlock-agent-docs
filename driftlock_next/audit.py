@@ -7,10 +7,9 @@ import sys
 from pathlib import Path
 from .common import fail, frontmatter, git, git_safe_env, response, text_file, within
 from .registry import select, project_list
-from .ownership import visible, require_owner, owner
+from .ownership import TASK_ID, NAMED_TASK, visible, require_owner, owner
 
 VALID_POLICIES = ("local_only", "remote_tracked", "remote_publish_required")
-from .ownership import TASK_ID, NAMED_TASK
 
 def task_lifecycle_blockers(meta):
     """Hard gates for versioned TASKs; never infer acceptance from Git alone."""
@@ -30,8 +29,10 @@ def task_lifecycle_blockers(meta):
         problems.append("pre_acceptance_release_permission")
     if status in accepted and review!="pass":
         problems.append("accepted_without_review_pass")
-    if status=="ready_for_review" and review in ("pass","fail"):
+    if status=="ready_for_review" and review not in ("pending","pass_with_conditions"):
         problems.append("ready_review_verdict_conflict")
+    if status=="rework_required" and review!="fail":
+        problems.append("rework_review_verdict_conflict")
     if status in early and candidate in ("superseded","rejected"):
         problems.append("active_task_has_invalid_candidate")
     if status in accepted and candidate in ("superseded","rejected","none"):
@@ -309,7 +310,6 @@ def context_check(root, project_id=None, *, selected=None):
     checkout = task_meta.get("repository_path") or task_meta.get("worktree") or str(pr)
     if not isinstance(checkout, str):
         checkout = str(pr)
-    from .ownership import canonical
     from .registry import load as load_registry
     owner_id=owner(task_meta,"task",p)
     spec=load_registry(root)

@@ -93,6 +93,11 @@ deploy_allowed: false
         self.request["task"] += "-R1"
         self.assertEqual(self.invoke()["state"], "blocked")
 
+    def test_example_is_not_a_project_map(self):
+        shutil.copytree(ROOT/"examples/demo-project",self.repo/"examples/demo")
+        result = self.invoke()
+        self.assertEqual(result["repositories"][0]["reading"]["required"], [])
+
     def test_dirty_graph(self):
         (self.repo/"worker.py").unlink()
         (self.repo/"plugin.py").write_text("getattr(module, name)()\n")
@@ -101,6 +106,31 @@ deploy_allowed: false
         impact = result["repositories"][0]["impact"]
         self.assertIn("reader.py", impact["affected"])
         self.assertTrue(impact["unknown"])
+
+    def test_dependency_is_local_to_actions(self):
+        extra = self.task.with_name("other.md")
+        extra.write_text(self.task.read_text().replace("00001", "00003").replace("lab7", "ops"))
+        self.assertEqual(self.invoke()["actions"]["test"]["state"], "pass")
+        self.task.write_text(self.task.read_text().replace("branch: dev", "depends_on: LAB7-TASK-00003\nbranch: dev"))
+        data = self.invoke(dict(self.request, requires={"test":["LAB7-TASK-00003"]}))
+        self.assertEqual(data["dependency_chains"]["LAB7-TASK-00003"]["chain"],
+                         ["LAB7-TASK-00001","LAB7-TASK-00003"])
+        self.assertEqual(data["actions"]["test"]["state"], "blocked")
+        self.assertEqual(data["actions"]["develop"]["state"], "pass")
+
+    def test_unknown_edges_and_duplicate_consumers(self):
+        (self.repo/"client.ts").write_text("import worker from './worker'")
+        self.commit()
+        self.request["repositories"][0]["base_commit"] = self.git("rev-parse","HEAD")
+        self.task.write_text(self.task.read_text().replace(self.base,self.git("rev-parse","HEAD")))
+        (self.repo/"worker_copy.py").write_bytes((self.repo/"worker.py").read_bytes())
+        data = self.invoke()
+        self.assertFalse(data["maintenance"][0]["safe_to_remove"])
+        self.assertTrue(data["repositories"][0]["validation"]["investigate"])
+
+    def test_structural_identity_blocks_review_not_navigation(self):
+        self.task.write_text(self.task.read_text().replace("in_progress","ready_for_review"))
+        self.assertIn("ready_review_verdict_conflict",self.invoke()["actions"]["review"]["reasons"])
 
     def test_runtime_scripts_and_unknown_extension(self):
         from driftlock_next.skill_install import status
