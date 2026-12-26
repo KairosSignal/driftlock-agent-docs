@@ -1,5 +1,10 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.6
+
+- Parse complete Markdown delivery fields before considering a legacy
+  prose handoff. Keep mixed, duplicate and incomplete results unverified.
+
 ## 0.6.0-rc.5
 
 - Validate executor acknowledgements against the dispatched revision and

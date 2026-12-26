@@ -246,3 +246,13 @@ record and the corroborated native response. The first line must be
 digest and a fresh 32-character lowercase hexadecimal attempt identifier
 with a period. Missing or conflicting markers leave the receipt unverified.
 A retry of the same revision has a different attempt identifier.
+
+When an existing executor returns Markdown, use `orders.delivery_fields`
+with the required field names after verifying the native response and any
+dispatch marker. Compare every returned value with the frozen candidate
+and required stage and state. Use one complete list of `key: value` lines
+or one pipe table with a row per field or a single result under named
+columns. Keep JSON verification separate. Mixed, duplicate or incomplete
+fields raise `ValueError` and must stay unverified. Only `None` permits
+the existing prose check. Detection is conservative, so use a complete
+structured result when mentioning reserved field names.

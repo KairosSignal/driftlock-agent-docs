@@ -84,3 +84,20 @@ def test_dispatch_receipt(version,attempt,wrong_version,wrong_attempt,rejected):
     label="REJECTED" if rejected else "INCORPORATED"
     expected=label.lower() if claimed==token else "missing_receipt"
     assert orders.executor_receipt(digest,token,label+" "+claimed+"\nresult")==expected
+
+
+@bounded
+@given(st.sampled_from(["task_id","unit_stage","candidate_worktree","candidate_commit","status"]),
+       st.sampled_from(["","**","__","*","~~",chr(96)]),st.booleans(),
+       st.sampled_from([":","：","="," | "]),st.booleans())
+def test_mixed_delivery_never_becomes_prose(key,mark,escape,separator,upper):
+    names=("task_id","unit_stage","candidate_worktree","candidate_commit","status")
+    label=key.upper() if upper else key
+    if escape:
+        label=label.replace("_",chr(92)+"_")
+    text=mark+label+mark+separator+" other\nFrozen "+"a"*40
+    try:
+        orders.delivery_fields(text,names)
+    except ValueError:
+        return
+    raise AssertionError("mixed fields treated as prose")

@@ -67,7 +67,7 @@ See `references/problem-register-and-feedback.md` for the recommended states,
 minimum fields, task boundary, deduplication rules, and a Driftlock index
 example.
 
-## Driftlock 0.6.0-rc.5
+## Driftlock 0.6.0-rc.6
 
 Use `doctor check ROOT --project ID --focus - --format json` to compare a named
 task against a launch request on stdin. See [the focus contract](references/governance-intake-and-context.md).

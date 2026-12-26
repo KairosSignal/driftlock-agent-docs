@@ -53,3 +53,22 @@ class RevisionTests(unittest.TestCase):
         for malformed in ["","bad","a"*63,"x"*64]:
             forged=malformed+"."+"0"*32
             self.assertEqual(executor_receipt(malformed,forged,"INCORPORATED "+forged),"missing_receipt")
+
+    def test_markdown_fields_never_downgrade_to_prose(self):
+        from driftlock_next.orders import delivery_fields
+        fields={"task_id":"A-1","status":"ready","commit":"a"*40}
+        parse=lambda text:delivery_fields(text,tuple(fields))
+        self.assertIsNone(parse("Frozen "+fields["commit"]))
+        rows="\n".join("- **"+k+"**: "+v for k,v in fields.items())
+        vertical="| Field | Value |\n|:---|---:|\n"+"\n".join(
+            f"| {k} | {v} |" for k,v in fields.items())
+        table="| task_id | status | commit |\n|:---|---:|---|\n| A-1 | ready | "+fields["commit"]+" |"
+        for body in [rows,rows.replace("**",chr(96)),vertical,table]:
+            self.assertEqual(parse(body),fields)
+            for extra in ("\n**status:** blocked","\nstatus: ready","\n|other|bad|","\nResult"):
+                with self.assertRaises(ValueError):
+                    parse(body+extra)
+        for label in ("__task_id__：","*task\\_id*:","| STATUS |","status**:","“status”=",
+                      "s\u200btatus","**task_id:**","ＳＴＡＴＵＳ：","**status** |", "task&#95;id:"):
+            with self.subTest(label=label),self.assertRaises(ValueError):
+                parse("Result "+label+" OTHER\nFrozen "+fields["commit"])
