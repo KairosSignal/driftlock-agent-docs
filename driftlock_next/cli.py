@@ -20,6 +20,8 @@ def configure(subs):
             cmd.add_argument("project_root")
             cmd.add_argument("--project", default=None)
             cmd.add_argument("--format", choices=("json", "text"), default="text")
+            if name == "doctor":
+                cmd.add_argument("--focus", choices=["-"], help="compare an explicit task from stdin")
             if name == "portfolio":
                 if action=="harvest":
                     cmd.add_argument("--limit",type=int,default=50)
@@ -96,6 +98,28 @@ def configure(subs):
                          ("portfolio", ("overview","backlog","dependencies","lessons","resources","record-lesson","link","advise","graph","sync","accept-scope","learn","harvest","promote","preflight","recommendations"))):
         group(key, actions)
 
+def recall(root, p, data):
+    # Task-entry recall is additive; no alternate release decision or task switch.
+    if data.get("task_id"):
+        from .knowledge import preflight
+        try:
+            entry=preflight(root,p,data["task_id"])
+            data["engineering_memory"]={k:v for k,v in entry.items() if k not in ("schema_version","command")}
+            if data.get("status") in ("closed","rework_required","deployed_pending_close","deployed") or data.get("review_status")=="fail":
+                from .knowledge import harvest
+                try:
+                    capture=harvest(root,entry["project_id"],3,data["task_id"])
+                    data["engineering_memory"]["new_evidence_candidates"]=capture["candidates"]
+                except GovernanceError as exc:
+                    data["engineering_memory"]["capture_warning"]=exc.code
+            if entry.get("state")=="blocked":
+                data["state"]="blocked"
+                data.setdefault("governance_blocking",[]).append("approved_lesson_check_failed")
+        except GovernanceError as exc:
+            data["engineering_memory"]={"state":"review_required","code":exc.code,"reason":str(exc)}
+
+
+
 def run(args, base_script):
     root = args.project_root
     p = args.project
@@ -104,25 +128,8 @@ def run(args, base_script):
     elif args.command == "context":
         data = context_check(root, p)
         data["command"] = f"context.{args.action}"
-        # Task-entry recall is additive; no alternate release decision or task switch.
-        if args.action=="check" and data.get("task_id"):
-            from .knowledge import preflight
-            try:
-                entry=preflight(root,p,data["task_id"])
-                data["engineering_memory"]={k:v for k,v in entry.items() if k not in ("warnings","schema_version","command")}
-                if data.get("status") in ("closed","rework_required","deployed_pending_close","deployed") or data.get("review_status")=="fail":
-                    from .knowledge import harvest
-                    try:
-                        capture=harvest(root,entry["project_id"],3,data["task_id"])
-                        data["engineering_memory"]["new_evidence_candidates"]=capture["candidates"]
-                    except GovernanceError as exc:
-                        data["engineering_memory"]["capture_warning"]=exc.code
-                if entry.get("state")=="blocked":
-                    data["state"]="blocked"
-                    data.setdefault("governance_blocking",[]).append("approved_lesson_check_failed")
-            except GovernanceError as exc:
-                data["engineering_memory"]={"state":"review_required","code":exc.code,"reason":str(exc)}
-
+        if args.action == "check":
+            recall(root, p, data)
     elif args.command == "intake":
         if args.action == "propose":
             data = propose(root, p, args.text, args.kind)
@@ -160,7 +167,11 @@ def run(args, base_script):
     elif args.command == "git":
         data = git_audit(root, p)
     elif args.command == "doctor":
-        data = doctor(root, p, base_script)
+        if args.focus:
+            from .focus import diagnose
+            data = diagnose(root, p, base_script)
+        else:
+            data = doctor(root, p, base_script)
     elif args.command == "portfolio":
         from . import portfolio
         if args.action in ("graph","sync"):

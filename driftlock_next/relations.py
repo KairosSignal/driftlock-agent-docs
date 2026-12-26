@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 import re
+from .ownership import TASK_REF
 import json
 from .common import fail, frontmatter, response, sha, text_file, within
 from .portfolio import inventory, links, ID, INTAKE, record_view, verified_terminal
@@ -80,7 +81,7 @@ def graph(root,project=None):
                     if counts[i]!=1 or i in nodes:
                         warnings.append({"code":"AMBIGUOUS_PROBLEM","id":i});continue
                     nodes[i]={"id":i,"kind":"problem","project":p["id"],"path":str(f),"status":x["status"],"description":x["description"][:200]}
-                    for t in re.findall(r"(?<![A-Za-z0-9-])(?:[A-Z]{2,5}-)?TASK-\d+[A-Z0-9]*(?:-[A-Z0-9]+)*",x["task"]):
+                    for t in TASK_REF.findall(x["task"]):
                         add(t,i,"addresses_problem",str(f)+"#"+i)
         folder=within(base,"reports",allow_missing=True)
         if not folder.is_dir():continue

@@ -67,6 +67,13 @@ See `references/problem-register-and-feedback.md` for the recommended states,
 minimum fields, task boundary, deduplication rules, and a Driftlock index
 example.
 
+## Driftlock 0.6.0-rc.1
+
+Use `doctor check ROOT --project ID --focus - --format json` to compare a named
+task against a launch request on stdin. See [the focus contract](references/governance-intake-and-context.md).
+The existing doctor result and exit status still describe the whole project.
+Read `focus.state` separately and reject missing results. Neither verdict grants authority.
+
 ## Driftlock 0.5.0 — evidence-linked portfolio governance
 
 The optional portfolio CLI adds derived project and backlog views, typed

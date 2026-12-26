@@ -1,6 +1,7 @@
 """Existing markdown Problem Register adapter: no parallel record store."""
 from __future__ import annotations
 import re
+from .ownership import TASK_REF
 from pathlib import Path
 from difflib import SequenceMatcher
 from .atomic import change
@@ -80,7 +81,7 @@ def reconcile(root, project=None):
             task_map[meta["task_id"]] = meta
     issues, linked = [], 0
     for row in rows(text_file(path)):
-        links = re.findall(r"(?<![A-Za-z0-9-])(?:[A-Z]{2,4}-)?TASK-\d+(?:-[A-Z])?(?:-R\d+)?", row["task"])
+        links = TASK_REF.findall(row["task"])
         if not links:
             if row["status"] == "in_task":
                 issues.append({"problem_id":row["id"],"code":"IN_TASK_WITHOUT_TASK_POINTER"})
@@ -203,8 +204,7 @@ def transition(root, project, problem_id, next_state, expected_sha,
     if task_id:
         # Do not silently substitute an unrelated accepted TASK for the TASK
         # which actually owns the user-reported defect.
-        prior_links = re.findall(
-            r"(?<![A-Za-z0-9-])(?:[A-Z]{2,5}-)?TASK-\d+(?:-[A-Z])?(?:-R\d+)?",
+        prior_links = TASK_REF.findall(
             row["task"],
         )
         if row["status"] == "in_task" and prior_links and task_id not in prior_links:
@@ -225,7 +225,7 @@ def transition(root, project, problem_id, next_state, expected_sha,
             fail("PROBLEM_SCHEMA", "Problem register needs task linkage column")
         # Existing Gate/scope/secondary linkage is authoritative.  Do not
         # rewrite it just because the caller repeats the same task ID.
-        original_links = re.findall(r"(?<![A-Za-z0-9-])(?:[A-Z]{2,5}-)?TASK-\d+(?:-[A-Z])?(?:-R\d+)?", cols[3])
+        original_links = TASK_REF.findall(cols[3])
         if original_links and task_id not in original_links:
             fail("PROBLEM_TASK_REASSIGNMENT_REQUIRES_SEPARATE_REVIEW", "Do not replace an existing task linkage")
         if not original_links:

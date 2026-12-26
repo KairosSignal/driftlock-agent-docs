@@ -77,3 +77,52 @@ separately when a project relies on that authority.
 
 The CLI never pushes, merges, deploys, changes active pointers, starts paid calls
 or deletes branches.
+
+## Named task comparison in 0.6
+
+The trusted launcher supplies one UTF-8 JSON object on stdin (up to 1 MiB).
+Use the project ID, full task ID including rework, task path relative to the
+registered root, SHA-256 of the work order, positive generation, phase and
+permitted actions. The first repository is the primary TASK checkout. Use
+canonical absolute paths and full object IDs. A development example follows.
+
+```json
+{
+  "project": "lab7", "task": "LAB7-TASK-00001", "task_path": "tasks/new.md",
+  "order": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "generation": 1, "phase": "develop", "actions": ["develop", "test"],
+  "repositories": [{
+    "path": "/work/app", "common_dir": "/work/main/.git", "branch": "dev",
+    "base_commit": "1111111111111111111111111111111111111111",
+    "candidate_commit": null, "risk": 2,
+    "contracts": {"ownership": ["writer.py", "reader.py", "tests/test_reader.py"]}
+  }],
+  "settings": {"global": {}, "project": {"review":"required"}, "task": {}},
+  "limits": {"parallel": 1}, "deny": ["deploy"]
+}
+```
+
+The host authenticates the order, compares every matrix row, checks the
+independent project guard, and rechecks the live boundary before acting.
+Treat a missing focus view as unsupported. Global diagnosis retains its own
+exit code. Resolve errors affecting the current task, predecessors, resources
+and required rules. Preserve unrelated findings for their owners.
+
+The impact graph combines both sides of the diff, local changes, static Python
+imports and caller hints with declared contract groups. Inspect dynamic and
+cross-language boundaries explicitly. The graph is incomplete by design.
+Pass project-selected file lists as optional repository `required` and
+`scope` inputs. Read all mandatory rules even when the suggested budget is
+exceeded. Advisory similarity never establishes equivalence.
+
+For optional `suites`, each entry contains current `inputs`, an authenticated
+`result` and a checkout-relative `original`. Use the input keys in
+`driftlock_next.impact.INPUTS` with explicit values for inapplicable fields.
+Include a digest of all transitive inputs. Missing scope evidence, skips,
+incomplete results and uncertain dependencies require verification. Live
+permissions, observations and reviews always need separate checks.
+
+For writers, the optional POSIX resources helper expects a common, protected
+local directory and canonical resource components. Keep the transaction
+marker across process death. Never infer success or ownership from a lock
+file left on disk.

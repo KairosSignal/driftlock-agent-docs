@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 
 SCHEMA_VERSION = 2
-TOOL_VERSION = "0.5.0"
+TOOL_VERSION = "0.6.0-rc.1"
 ASCII_PUNCTUATION = frozenset(r"!\"#$%&'()*+,-./:;<=>?@[\]^_`{|}~")
 ROLES = {
     "project_entry", "module_index", "submodule_index", "status", "task_board",
@@ -1089,7 +1089,7 @@ class Project:
                 report.results.append(self.status(doc.id))
                 seen.add(doc.id)
         if not report.blocking_errors:
-            propagated = {result.doc_id: result for result in self._calculate_impact()}
+            propagated = {result.doc_id: result for result in self._calculate_impact(initial=report.results)}
             report.results = [propagated.get(result.doc_id, result) for result in report.results]
         return report
 
@@ -1136,9 +1136,10 @@ class Project:
                     consumers.setdefault(target.id, []).append((doc.id, edge.get("propagation")))
         return consumers
 
-    def _calculate_impact(self, since=None):
+    def _calculate_impact(self, since=None, initial=None):
         active_docs = [doc for doc in self.document_list if doc.id and doc.lifecycle == "active"]
-        base = {doc.id: self.status(doc.id) for doc in active_docs}
+        cached = {r.doc_id: r for r in initial or ()}
+        base = {doc.id: cached.get(doc.id) or self.status(doc.id) for doc in active_docs}
         if since:
             if not self.git_root:
                 raise ValueError("IMPACT_SINCE_REQUIRES_GIT")

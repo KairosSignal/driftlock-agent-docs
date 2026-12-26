@@ -1,0 +1,170 @@
+"""End-to-end opt-in diagnostics on real, temporary repositories."""
+from pathlib import Path
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+CLI = ROOT / "scripts/driftlock.py"
+
+
+class FocusTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root / "checkout"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "dev")
+        (self.repo / "worker.py").write_text("def act(): pass\n")
+        (self.repo / "reader.py").write_text("from worker import act as run\nrun()\n")
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        (self.root / ".driftlock").mkdir()
+        (self.root / "tasks").mkdir()
+        self.projects = [{"id": name, "task_prefix": name.upper(), "remote_policy": "local_only",
+                          "active_task": "tasks/old.md"} for name in ("lab7", "ops")]
+        (self.root / ".driftlock/projects.json").write_text(json.dumps(
+            {"schema_version": 1, "projects": self.projects}))
+        (self.root / "CURRENT_HANDOFF.md").write_text("---\ntask_path: tasks/old.md\n---\n")
+        self.request = dict(project="lab7", task="LAB7-TASK-00001", task_path="tasks/new.md",
+                            phase="develop", generation=1, order="d"*64, actions=["develop", "test"],
+                            repositories=[dict(path=str(self.repo), common_dir=str(self.repo/".git"),
+                                               branch="dev", base_commit=self.base, candidate_commit=None)])
+        self.task = self.root / "tasks/new.md"
+        self.task.write_text(f"""---
+task_id: LAB7-TASK-00001
+current_project: lab7
+task_contract_version: 2
+repository_path: {self.repo}
+branch: dev
+base_commit: {self.base}
+status: in_progress
+review_status: not_started
+merge_allowed: false
+deploy_allowed: false
+---
+""")
+        (self.root / "tasks/old.md").write_text(self.task.read_text().replace("00001", "00002"))
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True).strip()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture")
+
+    def invoke(self, request=None):
+        proc = subprocess.run([sys.executable, "-B", str(CLI), "doctor", "check", str(self.root),
+                               "--project", "lab7", "--focus", "-", "--format", "json"],
+                              input=json.dumps(request or self.request), text=True, capture_output=True)
+        self.assertIn(proc.returncode, [0, 1, 2], proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertIn("focus", data, str(data)[:300])
+        return data["focus"]
+
+    def test_two_wrong_pointers_and_local_denial(self):
+        result = self.invoke()
+        self.assertEqual(result["context"]["task_id"], self.request["task"])
+        self.assertEqual(result["actions"]["test"]["state"], "pass")
+        self.assertEqual(result["actions"]["deploy"]["state"], "blocked")
+        self.assertEqual(len(result["navigation"]), 2)
+        self.assertFalse(result["authorization_granted"])
+
+    def test_wrong_binding(self):
+        for k, v in [("branch","other"), ("base_commit","0"*40), ("common_dir",str(self.root)),
+                     ("candidate_commit",self.base)]:
+            with self.subTest(k):
+                req = dict(self.request, repositories=[dict(self.request["repositories"][0], **{k:v})])
+                self.assertEqual(self.invoke(req)["state"], "blocked")
+        self.task.write_text(self.task.read_text().replace("lab7", "ops"))
+        self.assertEqual(self.invoke()["state"], "blocked")
+
+    def test_duplicate_and_rework(self):
+        duplicate = self.task.with_name("duplicate.md")
+        shutil.copyfile(self.task, duplicate)
+        self.assertEqual(self.invoke()["state"], "blocked")
+        duplicate.unlink()
+        self.task.write_text(self.task.read_text().replace("00001", "00001-R1\nrework_of: LAB7-TASK-00001"))
+        self.request["task"] += "-R1"
+        self.assertEqual(self.invoke()["state"], "blocked")
+
+    def test_dirty_graph(self):
+        (self.repo/"worker.py").unlink()
+        (self.repo/"plugin.py").write_text("getattr(module, name)()\n")
+        result = self.invoke()
+        self.assertEqual(result["actions"]["develop"]["state"], "pass")
+        impact = result["repositories"][0]["impact"]
+        self.assertIn("reader.py", impact["affected"])
+        self.assertTrue(impact["unknown"])
+
+    def test_runtime_scripts_and_unknown_extension(self):
+        from driftlock_next.skill_install import status
+        target = self.root / "skill"
+        shutil.copytree(ROOT, target, ignore=shutil.ignore_patterns(".git"))
+        self.assertTrue(status(ROOT, target)["installed_matches_source"])
+        (target/"scripts/review_session.py").unlink()
+        (target/"scripts/addon.bin").write_bytes(b"?")
+        report = status(ROOT, target)
+        self.assertIn("scripts/review_session.py", report["missing"])
+        self.assertIn("scripts/addon.bin", report["unexpected"])
+
+
+class DecisionTests(unittest.TestCase):
+    def test_policy_caps_precedence_and_scope(self):
+        from driftlock_next.policy import resolve, decisions, risks
+        cfg = resolve([("global", {"review":"risk"}), ("project", {"review":"required"}),
+                       ("task", {"parallel":3, "release":"typo"})], {"parallel":2})
+        self.assertEqual(cfg["values"]["parallel"], 2)
+        self.assertTrue(risks(0, cfg["values"])["review_required"])
+        self.assertEqual(risks(1, cfg["values"], True)["tests"], "regression")
+        d = decisions({"actions":["test", "deploy"]}, cfg, {}, {"deploy_allowed": True})
+        self.assertEqual(d["test"]["state"], "pass")
+        self.assertIn("invalid_release", d["deploy"]["reasons"])
+
+    def test_evidence(self):
+        from driftlock_next.impact import INPUTS, reuse
+        from driftlock_next.policy import fingerprint, sha
+        inputs = dict.fromkeys(INPUTS, "fixed")
+        record = dict(kind="test", inputs=inputs, inputs_sha256=fingerprint(inputs),
+                      candidate="1"*40, sha256=sha(b"ok"), executor="runner", independent=True,
+                      passed=1, failed=0, skipped=0, exit=0, valid=True)
+        def check(expected=inputs, original=b"ok", **change):
+            return reuse(expected, dict(record, **change), original, "2"*40)["reusable"]
+        self.assertTrue(check())
+        for field in INPUTS:
+            self.assertFalse(check(dict(inputs, **{field:"changed"})))
+        self.assertFalse(check(original=b"changed"))
+        for change in ({"kind":"review"}, {"skipped":1}, {"passed":0}, {"exit":1}, {"independent":False}):
+            self.assertFalse(check(**change))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires POSIX locks")
+    def test_ancestor_lock_and_partial_release(self):
+        from driftlock_next.locks import resources
+        from driftlock_next.common import GovernanceError
+        with tempfile.TemporaryDirectory() as tmp:
+            key = ("db", "one", "schema")
+            with resources(tmp, [(key,"write")], "owner-a"):
+                with self.assertRaisesRegex(GovernanceError, "owner-a"):
+                    with resources(tmp, [(key+("table",),"read"), (("a",),"write")], "b", 0):
+                        self.fail()
+                with resources(tmp, [(("a",),"write"), (("db","two"),"write")], "c", 0):
+                    pass
+
+    def test_session_cas(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"task.md"
+            path.write_bytes(b"---\ntask_id: TASK-1\n---\n")
+            initial = hashlib.sha256(path.read_bytes()).hexdigest()
+            args = [sys.executable, "-B", str(ROOT/"scripts/review_session.py"), "set", tmp,
+                    "--task", "task.md", "--approve", "--expected-sha256", initial, "--provider", "codex"]
+            jobs = [subprocess.Popen(args+["--session-id", "abcdefgh"+i], stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE) for i in "12"]
+            for job in jobs:
+                job.communicate()
+            self.assertEqual(sorted(job.returncode for job in jobs), [0,2])

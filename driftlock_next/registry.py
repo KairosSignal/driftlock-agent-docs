@@ -10,6 +10,8 @@ PREFIX = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
 def load(root):
     root = Path(root).resolve()
     config = root / ".driftlock" / "projects.json"
+    if config.parent.is_symlink() or config.is_symlink():
+        fail("UNSAFE_CONFIG", "Registry may not be a symlink")
     if not config.exists():
         return {
             "schema_version": 1,
@@ -27,8 +29,6 @@ def load(root):
                 "intake": {},
             }],
         }
-    if config.is_symlink():
-        fail("UNSAFE_CONFIG", "Registry may not be a symlink")
     spec = read_json(config)
     if spec.get("schema_version") != 1:
         fail("REGISTRY_VERSION", "Unsupported registry schema")
@@ -84,6 +84,10 @@ def load(root):
             within(project_root, path, allow_missing=True)
         project.setdefault("intake", {})
         results.append(project)
+    prefixes = {p["task_prefix"]: p["id"] for p in results if p.get("task_prefix")}
+    for p in results:
+        p["_owners"] = prefixes
+        p["_ids"] = sorted(ids)
     return {"schema_version": 1, "mode": "registry", "projects": results}
 
 def select(root, project_id=None):

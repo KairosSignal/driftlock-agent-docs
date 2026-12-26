@@ -10,8 +10,7 @@ from .registry import select, project_list
 from .ownership import visible, require_owner, owner
 
 VALID_POLICIES = ("local_only", "remote_tracked", "remote_publish_required")
-TASK_ID = re.compile(r"^(?:(?:IC|AMZ|INT|BI|KB|GOV)-)?TASK-[0-9]+[A-Z0-9]*(?:-[A-Z0-9]+)*$")
-NAMED_TASK = re.compile(r"^((?:(?:IC|AMZ|INT|BI|KB|GOV)-)?TASK-\d+(?:-[A-Z])?(?:-R\d+)?)")
+from .ownership import TASK_ID, NAMED_TASK
 
 def task_lifecycle_blockers(meta):
     """Hard gates for versioned TASKs; never infer acceptance from Git alone."""
@@ -263,7 +262,7 @@ def current_rework_issues(project, meta, task_index=None):
     if meta.get("rework_of")!=required:
         return ["rework_predecessor_mismatch"]
     from .ownership import owner
-    own=owner(meta,"task")
+    own=owner(meta,"task",project)
     if task_index is None:
         task_index=_task_identity_index(
             frontmatter(text_file(path)) for path in tasks_for(project))
@@ -272,7 +271,7 @@ def current_rework_issues(project, meta, task_index=None):
         return ["rework_predecessor_missing"]
     if len(parents)!=1:
         return ["rework_predecessor_ambiguous"]
-    parent_owner=owner(parents[0],"task")
+    parent_owner=owner(parents[0],"task",project)
     if own and parent_owner and own!=parent_owner:
         return ["rework_predecessor_owner_mismatch"]
     if (meta.get("task_contract_version") in ("2",2) and
@@ -281,10 +280,10 @@ def current_rework_issues(project, meta, task_index=None):
     return []
 
 
-def context_check(root, project_id=None):
+def context_check(root, project_id=None, *, selected=None):
     p = select(root, project_id)
     pr = Path(p["_resolved_root"])
-    direct_task = p.get("active_task")
+    direct_task = selected or p.get("active_task")
     card = within(pr, p.get("handoff", "CURRENT_HANDOFF.md"), allow_missing=True)
     # Other projects must never inherit governance's global CURRENT_HANDOFF.
     if not direct_task and p["id"] not in ("governance","company") and p.get("_registry_project_count",1)>1:
@@ -312,7 +311,7 @@ def context_check(root, project_id=None):
         checkout = str(pr)
     from .ownership import canonical
     from .registry import load as load_registry
-    owner_id=canonical(task_meta.get("current_project"))
+    owner_id=owner(task_meta,"task",p)
     spec=load_registry(root)
     owners=[item for item in spec["projects"] if item["id"]==owner_id]
     if p["id"] in ("governance","company") and owner_id not in ("governance","company"):
@@ -373,7 +372,7 @@ def context_check(root, project_id=None):
         permissions={"merge_allowed": task_meta.get("merge_allowed"), "deploy_allowed": task_meta.get("deploy_allowed")},
         git=snapshot,cautions=cautions, governance_blocking=lifecycle_blocking,
         state="blocked" if lifecycle_blocking or snapshot["state"]!="ok" else "ok",
-        active_pointer_source="registry.active_task" if direct_task else "existing_handoff",
+        active_pointer_source="explicit_task" if selected else "registry.active_task" if direct_task else "existing_handoff",
         execution_context_changed=False)
 
 def plan_list(root, project_id=None, plan=None):

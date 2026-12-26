@@ -141,3 +141,59 @@ def anchored_replace_text(fd,name,text):
         if desc>=0:os.close(desc)
         try:os.unlink(scratch,dir_fd=fd)
         except FileNotFoundError:pass
+
+
+@contextmanager
+def resources(directory, claims, instance, timeout=5):
+    """Bounded local kernel locks in a shared, trusted directory.
+
+    Each claim is (tuple of canonical identifiers, 'read' or 'write').
+    Take shared locks on ancestors, strongest requested mode at each leaf.
+    A separate durable transaction marker must guard uncertain side effects.
+    """
+    import json
+    import time
+    from .common import fail
+    from .policy import fingerprint
+
+    if os.name != "posix":
+        fail("LOCK_UNSUPPORTED", "Use the native target lock")
+    import fcntl
+    directory = Path(directory)
+    if directory.resolve() != directory or not directory.is_dir() or not 0 <= timeout <= 60:
+        fail("LOCK_SCOPE", "Expected trusted absolute lock directory and bounded timeout")
+    modes = {}
+    for key, mode in claims:
+        if (not isinstance(key, tuple) or not key or not all(isinstance(s, str) and s for s in key)
+                or mode not in ("read", "write")):
+            fail("LOCK_KEY", "Expected a physical resource hierarchy and access mode")
+        for i in range(1, len(key) + 1):
+            prefix = key[:i]
+            modes[prefix] = modes.get(prefix, False) or (i == len(key) and mode == "write")
+    deadline = time.monotonic() + timeout
+    descriptors = []
+    with pinned_directory(directory, directory) as parent:
+        try:
+            for key, write in sorted(modes.items()):
+                name = fingerprint(key) + ".lock"
+                fd = _verified_file(parent, name, os.O_RDWR | os.O_CREAT)
+                descriptors.append(fd)
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_NB | (fcntl.LOCK_EX if write else fcntl.LOCK_SH))
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            last = os.pread(fd, 2048, 0).decode(errors="replace")
+                            fail("RESOURCE_BUSY", f"{key}: check active locks and pending transactions. Last writer {last}")
+                        time.sleep(.01)
+                if not os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False)):
+                    fail("LOCK_INODE_CHANGED", name)
+                if write:
+                    data = json.dumps(dict(instance=instance, pid=os.getpid(), start=time.time())).encode()
+                    os.ftruncate(fd, 0)
+                    os.pwrite(fd, data, 0)
+            yield
+        finally:
+            for fd in reversed(descriptors):
+                os.close(fd)

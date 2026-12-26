@@ -9,6 +9,12 @@ Keep current knowledge small and navigable while preserving history outside the
 default AI context. Upgrade the existing project structure in place; never
 create a competing documentation source of truth.
 
+For a named task on a host supporting 0.6, compare the verified launch
+request with `doctor check ROOT --project ID --focus - --format json`.
+Check both diagnostic scopes and run the owning handoff guard on the same
+task. Never switch navigation or inherit permission from another task.
+Read references/governance-intake-and-context.md for the binding fields.
+
 ## Operating Sequence
 
 1. Read the project collaboration rules.
@@ -270,3 +276,9 @@ map it to success. Only exit codes `2` and `3` may block.
 - Read `references/task-lifecycle-and-status.md` when task state needs to
   distinguish implementation, review, integration, deployment, rework, or final
   closure semantics.
+
+## Optional reviewer reference
+
+Use scripts/review_session.py show, set or clear following
+references/review-session-routing.md. Verify the actual independent session
+separately. A pointer cannot prove a review.

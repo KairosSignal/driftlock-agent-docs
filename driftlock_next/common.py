@@ -43,9 +43,18 @@ def text_file(path, limit=4_194_304):
     except (OSError, UnicodeError) as exc:
         fail("FILE_READ_ERROR", str(exc))
 
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            fail("DUPLICATE_KEY", f"Repeated key: {key}")
+        result[key] = value
+    return result
+
+
 def read_json(path):
     try:
-        data = json.loads(text_file(path, limit=1_048_576))
+        data = json.loads(text_file(path, limit=1_048_576), object_pairs_hook=unique_keys)
     except ValueError as exc:
         fail("INVALID_JSON", str(exc))
     if not isinstance(data, dict):

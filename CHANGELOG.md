@@ -1,5 +1,15 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.1
+
+- Compare explicit task and checkout bindings, policy layers, context,
+  changed consumers and test evidence in one read-only focus view.
+- Resolve registered task prefixes across governance commands. Include
+  optional review-session tooling and unexpected runtime extensions in
+  installation checks. Share document status results and support bounded
+  POSIX resource locks.
+
+
 ## 0.5.0 — evidence-linked portfolio governance (2026-11-25)
 
 - Derive typed links between intake, plans, tasks, rework, problems and reports.

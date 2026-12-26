@@ -5,7 +5,7 @@ import json
 import re
 from .common import fail, frontmatter, response, text_file, within
 from .registry import load
-from .ownership import owner
+from .ownership import owner, NAMED_TASK
 from .audit import TASK_ID, task_lifecycle_blockers
 
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$")
@@ -33,7 +33,23 @@ def links(value):
         raise ValueError("invalid link IDs")
     return list(dict.fromkeys(result))
 
+from contextvars import ContextVar
+
+_window = ContextVar("inventory_window", default=None)
+
+
 def inventory(root, project=None):
+    window = _window.get()
+    if window is None:
+        return _inventory(root, project)
+    key = (str(Path(root).resolve()), project)
+    if key not in window:
+        window[key] = _inventory(root, project)
+    projects, records, captures, warnings = window[key]
+    return projects, records, captures, list(warnings)
+
+
+def _inventory(root, project=None):
     root = Path(root).resolve()
     projects = load(root)["projects"]
     known = {p["id"] for p in projects}
@@ -66,14 +82,14 @@ def inventory(root, project=None):
                 if not ident:
                     # A plain Markdown ticket is evidence of unresolved identity,
                     # not permission to infer its owner, status or completion.
-                    match=re.match(r"^((?:(?:IC|AMZ|INT|BI|KB|GOV)-)?TASK-\d+(?:-[A-Z](?=-|$))?(?:-R\d+)?)(?=-|$)",f.stem) if kind=="task" else None
+                    match=NAMED_TASK.match(f.stem) if kind=="task" else None
                     if match:
                         warnings.append({"code":"UNSTRUCTURED_TASK_RECORD","id":match.group(1),"path":str(f)})
                     continue
                 if not isinstance(ident,str) or not ID.fullmatch(ident) or (kind=="task" and not TASK_ID.fullmatch(ident)):
                     warnings.append({"code":"INVALID_ID", "path":str(f)})
                     continue
-                own = owner(m, kind) or (p["id"] if len(projects)==1 else None)
+                own = owner(m, kind, p) or (p["id"] if len(projects)==1 else None)
                 r = {"id":ident,"kind":kind,"project":own,"path":str(f),"status":m.get("status"),"review":m.get("review_status"),"title":m.get("title"),"meta":m,"body":body}
                 records.setdefault(ident,[]).append(r)
         for kind, rel in p.get("intake",{}).items():
