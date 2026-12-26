@@ -1,5 +1,11 @@
 # Driftlock Changelog
 
+## 0.6.0-rc.2
+
+- Include enclosing Python package initializers when finding consumers of
+  direct and relative imports. Mark calls through dynamic import aliases
+  for investigation and regression testing.
+
 ## 0.6.0-rc.1
 
 - Compare explicit task and checkout bindings, policy layers, context,

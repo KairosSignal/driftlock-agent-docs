@@ -25,13 +25,29 @@ def imports(source, name, modules, version, unknown):
     def issue(node, reason):
         unknown.append(dict(path=name, version=version, line=node.lineno, reason=reason))
 
+    initializers = set()
+
     def edge(node, module, kind):
+        # Importing a child also executes each enclosing package initializer.
+        # Keep those edges even when the leaf is external or has been removed.
+        if kind in ("import", "from"):
+            parent = module.rpartition(".")[0]
+            while parent:
+                path = modules.get(parent, "")
+                if (path.endswith("/__init__.py") and path != name
+                        and (node, parent) not in initializers):
+                    initializers.add((node, parent))
+                    yield dict(source=name, target=path, line=node.lineno, kind="package_init",
+                               version=version, basis=parent)
+                parent = parent.rpartition(".")[0]
         if module in modules:
             yield dict(source=name, target=modules[module], line=node.lineno, kind=kind,
                        version=version, basis=module)
 
     tree = ast.parse(source)
     aliases = {}
+    dynamic = {"exec", "eval", "__import__", "getattr", "import_module", "load_plugin"}
+    forwards = defaultdict(set)
     for node in ast.walk(tree):
         if isinstance(node, (ast.If, ast.Try)) and any(
                 isinstance(n, (ast.Import, ast.ImportFrom)) for n in ast.walk(node)):
@@ -50,14 +66,29 @@ def imports(source, name, modules, version, unknown):
                 if alias.name == "*":
                     issue(node, "wildcard")
                 child = (module + "." + alias.name).strip(".")
-                aliases[alias.asname or alias.name] = child if child in modules else module
+                local = alias.asname or alias.name
+                aliases[local] = child if child in modules else module
+                if child in ("importlib.import_module", "builtins.__import__"):
+                    dynamic.add(local)
                 yield from edge(node, child, "import")
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if isinstance(node.value, (ast.Name, ast.Attribute)):
+                source_name = node.value.id if isinstance(node.value, ast.Name) else node.value.attr
+                forwards[source_name].update(t.id for t in targets if isinstance(t, ast.Name))
+    # Treat possible aliases conservatively even across conditional assignments.
+    pending = list(dynamic)
+    while pending:
+        for local in forwards.get(pending.pop(), ()):
+            if local not in dynamic:
+                dynamic.add(local)
+                pending.append(local)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
         short = getattr(func, "id", getattr(func, "attr", ""))
-        if short in {"exec", "eval", "__import__", "getattr", "import_module", "load_plugin"}:
+        if short in dynamic:
             issue(node, "dynamic dispatch")
         if short in {"execute", "executemany", "executescript"}:
             issue(node, "verify SQL ownership and write effects")

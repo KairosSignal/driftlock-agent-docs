@@ -75,6 +75,39 @@ deploy_allowed: false
         self.assertEqual(len(result["navigation"]), 2)
         self.assertFalse(result["authorization_granted"])
 
+    def test_package_initializers_propagate_to_consumers(self):
+        for path in ("pkg/__init__.py", "pkg/sub/__init__.py", "pkg/sub/worker.py"):
+            file = self.repo / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("# module\n")
+        (self.repo/"consumer.py").write_text("import pkg.sub.worker as impl\n")
+        (self.repo/"reader.py").write_text("from pkg.sub import worker\n")
+        (self.repo/"pkg/relative.py").write_text("from .sub.worker import run\n")
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        self.task.write_text(self.task.read_text().replace(self.base,base))
+        self.request["repositories"][0]["base_commit"] = base
+        for path in ("pkg/__init__.py","pkg/sub/__init__.py"):
+            with self.subTest(path=path):
+                (self.repo/path).write_text("version = 2\n")
+                graph = self.invoke()["repositories"][0]["impact"]
+                self.assertTrue({"consumer.py","reader.py","pkg/relative.py"} <= graph["affected"].keys())
+                self.assertFalse(graph["unknown"])
+                (self.repo/path).write_text("# module\n")
+
+    def test_aliased_dynamic_import_is_unknown(self):
+        for source in ("from importlib import import_module as load\nload('pkg.sub')",
+                       "import importlib as lib\nlib.import_module(name)",
+                       "import importlib as lib\nload = lib.import_module\nload(name)",
+                       "from importlib import import_module as load\nrun = load\nrun(name)",
+                       "from builtins import __import__ as load\nload(name)"):
+            with self.subTest(source=source):
+                (self.repo/"plugin.py").write_text(source+"\n")
+                repo = self.invoke()["repositories"][0]
+                self.assertTrue(any(u["reason"]=="dynamic dispatch" for u in repo["impact"]["unknown"]))
+                self.assertTrue(repo["validation"]["investigate"])
+                self.assertEqual(repo["validation"]["tests"], "regression")
+
     def test_wrong_binding(self):
         for k, v in [("branch","other"), ("base_commit","0"*40), ("common_dir",str(self.root)),
                      ("candidate_commit",self.base)]:
