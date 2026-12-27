@@ -2,6 +2,7 @@
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import os
+import sys
 
 @contextmanager
 def exclusive(path, *, dir_fd=None, blocking=True):
@@ -113,8 +114,17 @@ def pinned_directory(directory, anchor):
 def _verified_file(fd,name,flags):
     import stat
     from .common import fail
-    opts=flags|getattr(os,"O_NOFOLLOW",0)
-    descriptor=os.open(name,opts,0o600,dir_fd=fd)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    opts = flags | nofollow
+    try:
+        descriptor = os.open(name, opts, 0o600, dir_fd=fd)
+    except FileNotFoundError:
+        # Concurrent first opens of a persistent lock can return ENOENT on
+        # macOS. Only join a lock another writer created. Never recreate it
+        # on retry or relax the no-follow and identity checks below.
+        if sys.platform != "darwin" or opts != (os.O_RDWR | os.O_CREAT | nofollow):
+            raise
+        descriptor = os.open(name, opts & ~os.O_CREAT, 0o600, dir_fd=fd)
     try:
         meta=os.fstat(descriptor)
         current=os.stat(name,dir_fd=fd,follow_symlinks=False)

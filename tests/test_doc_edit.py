@@ -1,6 +1,7 @@
 """Round-trip and real multi-process checks for Markdown index editing."""
 import argparse
 import concurrent.futures
+import errno
 import io
 import json
 import os
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from driftlock_next import doc_edit
+from driftlock_next import doc_edit, locks
 from driftlock_next.common import GovernanceError, sha
 
 
@@ -33,6 +34,8 @@ sys.stdin = StartGate()
 try:
     print('updated' if run(args)['changed'] else 'unchanged')
 except GovernanceError as exc:
+    if exc.code != 'VERSION_CONFLICT':
+        raise
     print(exc.code)
 """
 
@@ -215,9 +218,77 @@ class DocEditCase(unittest.TestCase):
         self.assertEqual(self.original, self.path.read_bytes())
         self.assertFalse(list(self.path.parent.glob('.driftlock-doc-*')))
 
+    @unittest.skipUnless(os.name == 'posix', 'requires directory descriptors')
+    def test_darwin_lock_open_joins_only_a_verified_existing_file(self):
+        name = 'index.lock'
+        path = self.root / name
+        flags = os.O_RDWR | os.O_CREAT
+        real_open = os.open
+
+        def race(target, opts, mode, *, dir_fd):
+            if opts & os.O_CREAT:
+                raise FileNotFoundError(errno.ENOENT, 'concurrent creation')
+            return real_open(target, opts, mode, dir_fd=dir_fd)
+
+        with locks.pinned_directory(self.root.resolve(), self.root) as parent, \
+                patch.object(sys, 'platform', 'darwin'):
+            for kind in ('regular', 'missing', 'hardlink', 'symlink'):
+                if kind == 'regular':
+                    path.touch()
+                elif kind == 'hardlink':
+                    os.link(self.path, path)
+                elif kind == 'symlink':
+                    path.symlink_to(self.path)
+                with self.subTest(kind=kind), patch.object(locks.os, 'open', side_effect=race) as opened:
+                    if kind == 'regular':
+                        fd = locks._verified_file(parent, name, flags)
+                        try:
+                            self.assertTrue(os.path.samestat(os.fstat(fd), path.stat()))
+                        finally:
+                            os.close(fd)
+                    elif kind == 'hardlink':
+                        with self.assertRaises(GovernanceError) as caught:
+                            locks._verified_file(parent, name, flags)
+                        self.assertEqual(caught.exception.code, 'UNSAFE_FILE_INODE')
+                    else:
+                        with self.assertRaises(OSError):
+                            locks._verified_file(parent, name, flags)
+                        if kind == 'missing':
+                            self.assertFalse(path.exists())
+                    self.assertEqual(opened.call_count, 2)
+                    opened.assert_called_with(name, os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+                path.unlink(missing_ok=True)
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_do_not_retry_other_open_failures(self):
+        lock = os.O_CREAT | os.O_RDWR
+        for platform, flags, code in (
+                ('darwin', os.O_RDONLY, errno.ENOENT),
+                ('darwin', lock | os.O_EXCL, errno.ENOENT),
+                ('darwin', lock, errno.EACCES),
+                ('darwin', lock, errno.EIO),
+                ('linux', lock, errno.ENOENT)):
+            with self.subTest(platform=platform, flags=flags, code=code), \
+                    patch.object(sys, 'platform', platform), \
+                    patch.object(locks.os, 'open', side_effect=OSError(code, 'fixture')) as opened:
+                with self.assertRaises(OSError) as error:
+                    locks._verified_file(12, 'fixture', flags)
+                self.assertEqual(error.exception.errno, code)
+                self.assertEqual(opened.call_count, 1)
+
     def test_competing_processes_one_winner(self):
+        self._compete(self.path)
+        if sys.platform == 'darwin':
+            # A fresh name exercises first creation on each round.
+            for i in range(12):
+                with self.subTest(round=i):
+                    path = self.path.with_name(f'{i}-' + self.path.name)
+                    path.write_bytes(self.original)
+                    self._compete(path)
+
+    def _compete(self, path):
         cmd = [sys.executable, '-B', '-X', 'utf8', '-c', WRITER, 'doc', 'apply', str(self.root),
-               '--path', self.rel, '--expected-sha', self.sha, '--approve']
+               '--path', path.relative_to(self.root).as_posix(), '--expected-sha', self.sha, '--approve']
         payloads = [self.original + f'append {n}\n'.encode() for n in range(4)]
         children = []
         try:
@@ -233,7 +304,7 @@ class DocEditCase(unittest.TestCase):
                 self.assertEqual(0, child.returncode, err)
             states = [out.strip() for out, _ in results]
             self.assertCountEqual(states, [b'updated'] + [b'VERSION_CONFLICT'] * 3)
-            self.assertEqual(payloads[states.index(b'updated')], self.path.read_bytes())
+            self.assertEqual(payloads[states.index(b'updated')], path.read_bytes())
         finally:
             for child in children:
                 if child.poll() is None:
