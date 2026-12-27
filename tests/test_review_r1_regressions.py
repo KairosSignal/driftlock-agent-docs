@@ -119,7 +119,12 @@ class IndependentReviewRegressions(unittest.TestCase):
         base=shared/"driftlock-governance"
         external=self.root.parent/"outside";external.mkdir()
         if base.exists():self.skipTest("ledger dir exists")
-        base.symlink_to(external,target_is_directory=True)
+        try:
+            base.symlink_to(external,target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows cannot create this symlink fixture without privilege")
+            raise
         with self.assertRaises(GovernanceError) as problem:
             reserve(self.root,"governance",sha(""),True)
         self.assertEqual(problem.exception.code,"UNSAFE_LEDGER_DIR")

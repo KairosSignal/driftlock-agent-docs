@@ -3,8 +3,7 @@
 
 The five original documentation commands keep their behavior: verify alone
 updates the freshness lock. Opt-in governance intake recording is a separately
-authorized writer, using exact-version compare-and-swap. Other new governance
-commands are read-only. Uses only the Python standard library.
+authorized writer, using exact-version compare-and-swap. Document editing also requires an explicit version and approval. Uses only the Python standard library.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from urllib.parse import urlsplit
 
 
 SCHEMA_VERSION = 2
-TOOL_VERSION = "0.6.0-rc.7"
+TOOL_VERSION = "0.7.0-rc.1"
 ASCII_PUNCTUATION = frozenset(r"!\"#$%&'()*+,-./:;<=>?@[\]^_`{|}~")
 ROLES = {
     "project_entry", "module_index", "submodule_index", "status", "task_board",
@@ -214,7 +213,7 @@ def extract_index_blocks(text):
     return blocks
 
 
-def run_git(root, *args):
+def run_git(root, *args, input_text=None):
     # The documents repository is data, not a source of executable helpers.
     safe_env=dict(os.environ)
     safe_env.update({
@@ -228,7 +227,8 @@ def run_git(root, *args):
     return subprocess.run(["git", "--no-optional-locks",
                            "-c", "core.fsmonitor=false",
                            "-c", "core.hooksPath="+os.devnull, *args],
-                          cwd=root, text=True, capture_output=True, env=safe_env)
+                          cwd=root, text=True, encoding="utf-8", errors="surrogateescape",
+                          capture_output=True, env=safe_env, input=input_text)
 
 
 def git_root(root):
@@ -268,11 +268,14 @@ class Report:
         self.update_queue = []
         self.archive_candidates = []
         self.discovery = {}
+        self.links = []
 
     @property
     def exit_code(self):
         if self.blocking_errors:
             return 2
+        if any(link["state"] != "CURRENT" for link in self.links):
+            return 1
         if any(x.state in {"STALE", "REVIEW_REQUIRED", "UNVERIFIED"} for x in self.results):
             return 1
         return 0
@@ -616,15 +619,31 @@ class Project:
         rel = PurePosixPath(rel)
         return any(rel == PurePosixPath(root) or PurePosixPath(root) in rel.parents for root in roots)
 
-    def _file_sha256(self, path, data=None):
+    def _lf_paths(self, relative_paths):
+        """Resolve one set of attributes per glob, without caching across checks."""
+        if not self.git_root or not relative_paths:
+            return set()
+        attr = run_git(self.root, "check-attr", "-z", "--stdin", "eol", "text",
+                       input_text="\0".join(relative_paths) + "\0")
+        fields = attr.stdout.split("\0")
+        if attr.returncode or len(fields) != 6 * len(relative_paths) + 1:
+            raise ValueError("GIT_ATTRIBUTES_UNREADABLE")
+        normalized = set()
+        for n, rel in enumerate(relative_paths):
+            path, key, eol, path2, key2, text = fields[6*n:6*n+6]
+            if (path, key, path2, key2) != (rel, "eol", rel, "text"):
+                raise ValueError("GIT_ATTRIBUTES_UNREADABLE")
+            # Binary files may inherit eol=lf and override it with -text.
+            if eol == "lf" and text != "unset":
+                normalized.add(rel)
+        return normalized
+
+    def _file_sha256(self, path, data=None, *, normalize_lf=None):
         """Hash safe regular files without loading watched files into memory."""
         resolved = self._safe_regular_path(path)
-        rel = rel_posix(resolved, self.root)
-        normalize_lf = False
-        if self.git_root:
-            attr = run_git(self.root, "check-attr", "-z", "eol", "--", rel)
-            fields = attr.stdout.split("\0") if attr.returncode == 0 else []
-            normalize_lf = len(fields) >= 3 and fields[1] == "eol" and fields[2] == "lf"
+        if normalize_lf is None:
+            rel = rel_posix(resolved, self.root)
+            normalize_lf = rel in self._lf_paths([rel])
         if data is not None:
             if normalize_lf:
                 data = data.replace(b"\r\n", b"\n")
@@ -746,8 +765,10 @@ class Project:
                 resolved = self._safe_regular_path(path)
             except (OSError, ValueError) as exc:
                 raise ValueError(f"{_file_safety_code(exc, 'PATH_OUTSIDE_PROJECT')}: {pattern}") from exc
-            values.append({"path": rel_posix(resolved, self.root), "sha256": self._file_sha256(resolved)})
-        return values
+            values.append((rel_posix(resolved, self.root), resolved))
+        normalized = self._lf_paths([rel for rel, _ in values])
+        return [{"path": rel, "sha256": self._file_sha256(path, normalize_lf=rel in normalized)}
+                for rel, path in values]
 
     def _snapshot(self, doc):
         watched = []
@@ -1081,15 +1102,16 @@ class Project:
                     report.blocking_errors.append(Issue("BROKEN_LINK", href, doc.relpath))
         return report
 
-    def check(self):
+    def check(self, links=None):
         report = self._structure_report("check")
+        report.links = links or []
         seen = set()
         for doc in self.document_list:
             if doc.id and doc.id not in seen:
                 report.results.append(self.status(doc.id))
                 seen.add(doc.id)
         if not report.blocking_errors:
-            propagated = {result.doc_id: result for result in self._calculate_impact(initial=report.results)}
+            propagated = {result.doc_id: result for result in self._calculate_impact(initial=report.results, links=report.links)}
             report.results = [propagated.get(result.doc_id, result) for result in report.results]
         return report
 
@@ -1136,7 +1158,7 @@ class Project:
                     consumers.setdefault(target.id, []).append((doc.id, edge.get("propagation")))
         return consumers
 
-    def _calculate_impact(self, since=None, initial=None):
+    def _calculate_impact(self, since=None, initial=None, links=None):
         active_docs = [doc for doc in self.document_list if doc.id and doc.lifecycle == "active"]
         cached = {r.doc_id: r for r in initial or ()}
         base = {doc.id: cached.get(doc.id) or self.status(doc.id) for doc in active_docs}
@@ -1203,6 +1225,15 @@ class Project:
                     if recorded_dependencies.get(dependency_id, {}).get("content_sha256") != dependency.content_sha256:
                         affected[consumer_id] = Result(consumer_id, "REVIEW_REQUIRED", propagation)
 
+        # The caller chooses an independent trusted registry. Never follow external
+        # paths from Markdown or treat a local verify as approval of a new pin.
+        linked = set()
+        for edge in links or ():
+            if edge["state"] == "CURRENT" or not edge["local_consumer"]:
+                continue
+            ident = edge["document"]
+            linked.add(ident)
+            affected.setdefault(ident, Result(ident, "REVIEW_REQUIRED", "contract: " + edge["id"]))
         queue = list(affected)
         while queue:
             child = queue.pop(0)
@@ -1212,7 +1243,7 @@ class Project:
                 reason = propagation
                 if propagation == "link_only":
                     continue
-                if propagation == "status_only":
+                if propagation == "status_only" and child not in linked:
                     record = self.lock.get("documents", {}).get(child, {})
                     current = self.documents.get(child)
                     if (
@@ -1235,11 +1266,12 @@ class Project:
         results.sort(key=lambda x: (-int(depth.get(x.doc_id) or 0), x.doc_id))
         return results
 
-    def impact(self, since=None):
+    def impact(self, since=None, links=None):
         report = self._structure_report("impact")
+        report.links = links or []
         if report.blocking_errors:
             return report
-        report.results = self._calculate_impact(since=since)
+        report.results = self._calculate_impact(since=since, links=report.links)
         report.update_queue = [x.doc_id for x in report.results]
         return report
 
@@ -1515,6 +1547,7 @@ def report_dict(project, report):
         "results": [x.as_dict() for x in report.results], "update_queue": report.update_queue,
         "archive_candidates": report.archive_candidates,
         "discovery": report.discovery,
+        **({"links": report.links} if report.links else {}),
         "relevant_dirty_paths": sorted({
             path
             for doc in project.document_list if doc.id and doc.lifecycle == "active"
@@ -1532,6 +1565,9 @@ def print_report(project, report, fmt):
     else:
         print(f"{report.command}: {project.root}")
         for item in report.results: print(f"{item.state:16} {item.doc_id} {item.reason}")
+        for edge in report.links:
+            print(f"{edge['state']:16} {edge['id']} -> {edge['consumer']}/{edge['document']} "
+                  + ",".join(edge["reasons"]))
         for item in report.archive_candidates:
             print(f"{item['classification']:32} {item['path']} {','.join(item['reasons'])}")
         if report.update_queue:
@@ -1556,6 +1592,8 @@ def build_parser():
     for name in ("discover", "check", "impact", "archive-plan"):
         sub = subs.add_parser(name); sub.add_argument("project_root"); sub.add_argument("--format", choices=("text", "json"), default="text")
         if name == "impact": sub.add_argument("--since")
+        if name in {"impact", "check"}:
+            sub.add_argument("--links", metavar="REGISTRY", help="Trusted project registry directory")
     verify = subs.add_parser("verify"); verify.add_argument("project_root"); verify.add_argument("--doc", required=True)
     verify.add_argument("--status-effect", choices=("initial", "changed", "unchanged")); verify.add_argument("--allow-hash-only", action="store_true")
     verify.add_argument("--format", choices=("text", "json"), default="text")
@@ -1567,6 +1605,9 @@ def build_parser():
         _sys.path.insert(0, _root)
     from driftlock_next.cli import configure
     configure(subs)
+    from driftlock_next import contracts, doc_edit, recall
+    for module in (contracts, doc_edit, recall):
+        module.configure(subs)
     return parser
 
 
@@ -1577,6 +1618,28 @@ def main(argv=None):
         if args.command in {"project", "context", "intake", "task", "plan", "problem", "git", "doctor", "skill", "portfolio"}:
             from driftlock_next.cli import run
             return run(args, Path(__file__).resolve())
+        if args.command in {"links", "doc", "recall"}:
+            from driftlock_next import contracts, doc_edit, recall
+            handler = {"links": contracts, "doc": doc_edit, "recall": recall}[args.command]
+            result = handler.run(args)
+            payload = {"schema_version": 1, "tool_version": TOOL_VERSION,
+                       "command": args.command + "." + args.action, **result}
+            if args.command == "links" and args.format == "text":
+                for edge in result["links"]:
+                    print(f"{edge['state']:16} {edge['id']} -> {edge['consumer']}/{edge['document']} "
+                          + ",".join(edge["reasons"]))
+            elif args.command == "doc" and args.format == "text":
+                print(f"{result['sha256']}  {result['path']}")
+                if "text" in result:
+                    print(result["text"], end="")
+            elif args.command == "recall" and args.format == "text":
+                for match in result["matches"]:
+                    print(f"{match['threadId']}#{match['turnId']} {match['role']} {match['excerpt']}")
+                if not result["matches"]:
+                    print("No matching excerpts in the authorized input.")
+            else:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 1 if result.get("review_required") else 0
         project = Project.load(args.project_root)
         if args.command == "verify":
             record = project.verify(args.doc, args.status_effect, args.allow_hash_only)
@@ -1587,8 +1650,12 @@ def main(argv=None):
             }, indent=2))
             else: print(f"verified {args.doc}")
             return 0
-        if args.command == "impact":
-            report = project.impact(since=args.since)
+        if args.command in {"impact", "check"}:
+            from driftlock_next import contracts
+            registry = contracts.registry_for(project, args.links)
+            links = contracts.inspect(registry, project) if registry else None
+            report = (project.impact(since=args.since, links=links) if args.command == "impact"
+                      else project.check(links=links))
         else:
             report = getattr(project, args.command.replace("-", "_"))()
         return print_report(project, report, args.format)

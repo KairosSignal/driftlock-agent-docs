@@ -9,17 +9,29 @@ def exclusive(path, *, dir_fd=None, blocking=True):
         from .common import fail
         fail("LOCK_UNSUPPORTED","Nonblocking writes require POSIX locks")
     path=Path(path)
+    if os.name == "nt":
+        import stat
+        from .common import fail
+
+        def check_handle(handle=None):
+            item = path.lstat()
+            if (not stat.S_ISREG(item.st_mode) or item.st_nlink != 1 or
+                    item.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                fail("UNSAFE_LOCK", "Expected a regular unaliased lock")
+            if handle is not None and not os.path.samestat(item, os.fstat(handle)):
+                fail("LOCK_INODE_CHANGED", "Lock changed before acquisition")
+
+        if os.path.lexists(path):
+            check_handle()
     flags=os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW",0)
     fd=_verified_file(dir_fd,path.name,flags) if dir_fd is not None else os.open(path,flags,0o600)
     try:
         if os.name == "nt":
             import msvcrt
-            # Windows byte-range locks apply to an actual byte; reserve byte zero.
-            with os.fdopen(fd, "r+b", closefd=False) as io:
-                io.seek(0)
-                if not io.read(1):
-                    io.seek(0); io.write(b"\x00"); io.flush()
-                io.seek(0)
+            # A byte-range lock can extend past EOF. Reading byte zero first
+            # races an existing lock owner and fails with WinError 33 / EACCES.
+            check_handle(fd)
+            os.lseek(fd, 0, os.SEEK_SET)
             import time
             for attempt in range(200):
                 try:
@@ -28,7 +40,9 @@ def exclusive(path, *, dir_fd=None, blocking=True):
                 except OSError:
                     if attempt == 199: raise
                     time.sleep(.05)
-            try: yield
+            try:
+                check_handle(fd)
+                yield
             finally:
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)

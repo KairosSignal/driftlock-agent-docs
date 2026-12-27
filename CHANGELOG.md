@@ -1,5 +1,12 @@
 # Driftlock Changelog
 
+## 0.7.0-rc.1
+
+- Add opt-in cross-project document pins, local managed-index updates with an expected revision, and scoped retrieval of authorized, host-supplied chat excerpts.
+- Report upstream changes separately from local freshness. Preserve schema 2 locks and require a separate review to accept a changed pin.
+- Acquire the Windows lock before touching any locked byte. Resolve Git attributes in batches. Respect binary overrides of inherited line endings.
+- On Windows, report unavailable symbolic-link fixtures as skipped only for WinError 1314. Other fixture failures still fail the suite.
+
 ## 0.6.0-rc.7
 
 - Compare full Git commit IDs in legacy prose deliveries regardless of

@@ -169,7 +169,12 @@ class GovernanceCase(unittest.TestCase):
         p = self.root / "planning/IDEA_INBOX.md"
         external = self.root / "planning/other.md"
         external.write_text("untouched")
-        p.symlink_to(external)
+        try:
+            p.symlink_to(external)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows cannot create this symlink fixture without privilege")
+            raise
         with self.assertRaises(GovernanceError):
             record(self.root, "company", "idea", "hi", "IDEA-123", sha(""), "chat", True)
         self.assertEqual(external.read_text(), "untouched")

@@ -9,7 +9,7 @@ documentation freshness, context engineering and evidence-based engineering
 governance. It works with Codex, Claude Code, other shell-capable agents,
 humans and CI, using the Markdown and Git records you already maintain.
 
-**Current development release: 0.6.0-rc.7 (pre-release).**
+**Current development release: 0.7.0-rc.1 (pre-release).**
 See the [changelog](CHANGELOG.md) and [releases](https://github.com/KairosSignal/driftlock-agent-docs/releases).
 
 ## Why Driftlock?
@@ -44,7 +44,15 @@ makes the affected authentication contract `STALE` and propagates
 `REVIEW_REQUIRED` to its declared summaries. The unrelated billing contract
 stays `CURRENT`.
 
-## What's new in 0.6.0-rc.7
+## Local collaboration in 0.7.0-rc.1
+
+- [Contract pins](references/contracts.md) compare named files between explicitly registered repositories. A new protocol version or changed copy prompts the consumer to review the dependency.
+- [Index editing](references/doc-edit.md) compares the original file hash before replacing an index. Concurrent writers using this workflow must merge conflicting changes.
+- [Authorized recall](references/recall.md) searches bounded extracts supplied by the host for one approved Codex project. No history service, model call or transcript store is needed.
+
+For small changes, use a short work note with the goal, change, evidence and remaining limitations when the project allows it. Keep the existing owner and ticket if one already exists.
+
+## Highlights from 0.6.0-rc.7
 
 - Named-task focus diagnostics compare a trusted launch request with the
   project, checkout, settings, changed consumers and evidence; the whole-project
@@ -188,7 +196,7 @@ python3 scripts/driftlock.py context --help
 ```
 
 CLI JSON reports and generated lock files include `tool_version`. The current
-development release is `0.6.0-rc.7`.
+development release is `0.7.0-rc.1`.
 
 ## File Format
 

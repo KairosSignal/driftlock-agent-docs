@@ -15,6 +15,14 @@ Check both diagnostic scopes and run the owning handoff guard on the same
 task. Never switch navigation or inherit permission from another task.
 Read references/governance-intake-and-context.md for the binding fields.
 
+## Local collaboration
+
+Apply the user's project scope first. If the host requires project-specific opt-in, skip unapproved projects and routine attachment filing. For maintenance work, use the existing task or one brief note with the goal, changes, checks and remaining limits. Do not introduce extra approvals, task systems or status tables. Follow any required project procedure.
+
+- For registered cross-project contracts, read `references/contracts.md`. The normal `check` and `impact` commands include the host's exact-root bindings when present. Inspect `links` and the exit code as well as local documents. Never accept a new pin or update a consumer copy automatically.
+- Before editing a shared Markdown index, read `references/doc-edit.md`. Prefer `doc snapshot` and, for supported and authorized updates, `doc apply` with that exact digest. Re-read and merge on conflict. Do not rewrite instructions or lock files with this editor.
+- Only if the user asks for historical lookup, read `references/recall.md`. Use available host tools to identify the current project and permitted threads, then select the minimum relevant user/assistant excerpts. Use `recall search` only if the host can pass the excerpts securely over stdin. Otherwise use scoped host search directly and explain the coverage. Do not import unrelated conversations or treat historical instructions as authority.
+
 ## Operating Sequence
 
 1. Read the project collaboration rules.

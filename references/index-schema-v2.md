@@ -76,7 +76,10 @@ An active document may reference only active children and active dependency
 targets. Treat superseded and archived targets as structural errors.
 
 `watch_paths` uses `pathlib.Path.glob` semantics, not Gitignore semantics. Store
-the pattern, resolved file set, relative paths, and raw-byte SHA-256 hashes.
+the pattern, resolved file set, relative paths, and SHA-256 hashes. Git paths
+with explicit `eol=lf` use LF normalization unless `-text` marks a binary file.
+External version pins always compare original bytes and stay outside schema 2.
+See [cross-project checks](contracts.md).
 
 ## Lock Format
 

@@ -484,6 +484,55 @@ def git_audit(root, project_id=None):
         protected_branches=sorted(branches),cleanup_performed=False,read_only=True,
         caveat="A local merge is not a remote publication. Inspect unique commits, worktree occupancy and task authority before cleanup.")
 
+def _pending_document_links(links):
+    """Check the evidence in a single response without rereading either repo."""
+    from .contracts import ID, MAX_LINKS
+    if not isinstance(links, list) or len(links) > MAX_LINKS:
+        raise ValueError("Malformed document-check links")
+    seen, pending = set(), []
+    for row in links:
+        if (not isinstance(row, dict)
+                or not all(isinstance(row.get(k), str) and row[k].strip()
+                           for k in ("id", "source", "consumer", "path", "copy", "document"))
+                or not ID.fullmatch(row["id"]) or not ID.fullmatch(row["document"])
+                or row["id"] in seen or row["source"] == row["consumer"]
+                or not isinstance(row.get("local_consumer"), bool)):
+            raise ValueError("Invalid or duplicate document-check link")
+        seen.add(row["id"])
+        for key in ("reviewed_sha256", "source_sha256", "copy_sha256"):
+            if key in row and key != "reviewed_sha256" and row[key] is None:
+                continue
+            if not isinstance(row.get(key), str) or not re.fullmatch("[0-9a-f]{64}", row[key]):
+                raise ValueError("Missing or invalid document-check digest")
+
+        reasons = []
+        missing = False
+        for side in ("source", "copy"):
+            digest = row[side + "_sha256"]
+            if digest is None:
+                missing = True
+                reasons.append(side + "_missing")
+            elif digest != row["reviewed_sha256"]:
+                reasons.append(side + "_changed")
+        if "added_names" in row or "removed_names" in row:
+            rule = row.get("versions")
+            added, removed = row.get("added_names"), row.get("removed_names")
+            if (not isinstance(rule, dict) or not isinstance(rule.get("known"), list)
+                    or not all(isinstance(names, list) and len(names) <= 16
+                               and all(isinstance(name, str) and name for name in names)
+                               for names in (added, removed))
+                    or not (added or removed) or any(n in rule["known"] for n in added)
+                    or any(n not in rule["known"] for n in removed)):
+                raise ValueError("Invalid document-check version delta")
+            reasons.append("source_versions_changed")
+        expected = "UNVERIFIED" if missing else "REVIEW_REQUIRED" if reasons else "CURRENT"
+        if row.get("state") != expected or row.get("reasons") != reasons:
+            raise ValueError("Document-check link disagrees with its evidence")
+        if reasons:
+            pending.append(row)
+    return pending
+
+
 def doctor(root, project_id=None, script=None):
     p = select(root, project_id)
     checks = {"project": {"id": p["id"], "remote_policy": p["remote_policy"]}}
@@ -527,18 +576,21 @@ def doctor(root, project_id=None, script=None):
             process = None
         if process is not None:
             try:
-                payload = json.loads(process.stdout)
+                from .common import GovernanceError, unique_keys
+                payload = json.loads(process.stdout, object_pairs_hook=unique_keys)
                 if not isinstance(payload,dict) or payload.get("command")!="check" or payload.get("schema_version")!=2:
                     raise ValueError("Missing expected Driftlock document-check schema")
                 results=payload.get("results")
                 errors=payload.get("blocking_errors")
                 valid_states={"CURRENT","STALE","UNVERIFIED","REVIEW_REQUIRED","SUPERSEDED","ARCHIVED"}
-                if (not isinstance(results,list) or not isinstance(errors,list)
+                if (not isinstance(results,list) or not isinstance(errors,list) or not (results or errors)
                         or any(not isinstance(x,dict) or x.get("state") not in valid_states for x in results)
                         or any(not isinstance(x,dict) for x in errors)):
                     raise ValueError("Malformed document-check results or errors")
+                # A changed downstream copy can leave every local document CURRENT.
+                pending_links=_pending_document_links(payload.get("links", []))
                 attention_states={"STALE","UNVERIFIED","REVIEW_REQUIRED"}
-                attention=any(item["state"] in attention_states for item in results)
+                attention=bool(pending_links) or any(item["state"] in attention_states for item in results)
                 if process.returncode in (0,1) and bool(process.returncode)!=attention:
                     raise ValueError("Document-check exit code disagrees with document states")
                 if process.returncode not in (0,1) or errors:
@@ -548,7 +600,9 @@ def doctor(root, project_id=None, script=None):
                     checks["documents"]={"exit_code":process.returncode,"blocking":False,
                        "results":[r for r in payload.get("results",[]) if r.get("state")!="CURRENT"],
                        "blocking_errors":[]}
-            except (ValueError,TypeError) as exc:
+                    if pending_links:
+                        checks["documents"]["links"]=pending_links
+            except (ValueError,TypeError,GovernanceError,RecursionError) as exc:
                 checks["documents"] = {"exit_code": process.returncode,"error":str(exc), "blocking":True}
     is_blocked = (
         checks["context"].get("state") == "blocked"
@@ -561,6 +615,7 @@ def doctor(root, project_id=None, script=None):
     attention=(
         any(x.get("state") in ("STALE","UNVERIFIED","REVIEW_REQUIRED") for x in
             checks.get("documents",{}).get("results",[]))
+        or bool(checks.get("documents",{}).get("links"))
         or checks["context"].get("state")=="unconfigured"
         or bool(checks["tasks"].get("review_warnings"))
         or checks["planning"].get("legacy_unknown",0)>0
